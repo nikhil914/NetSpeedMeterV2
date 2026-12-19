@@ -24,6 +24,7 @@ public partial class OverlayWindow : Window
 
         Loaded += OnLoaded;
         Closing += OnClosing;
+        _settings.SettingsSaved += OnSettingsSaved;
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
@@ -46,6 +47,26 @@ public partial class OverlayWindow : Window
         };
         _topmostTimer.Tick += OnTopmostTimerTick;
         _topmostTimer.Start();
+        ApplyClickThrough();
+    }
+
+    private void OnSettingsSaved(object? sender, EventArgs e)
+    {
+        Dispatcher.Invoke(() =>
+        {
+            if (DataContext is OverlayViewModel vm)
+            {
+                vm.IsAlwaysOnTop = _settings.Settings.AlwaysOnTop;
+                vm.BackgroundOpacity = _settings.Settings.BackgroundOpacity;
+            }
+            ApplyClickThrough();
+        });
+    }
+
+    private void ApplyClickThrough()
+    {
+        var hwnd = new WindowInteropHelper(this).Handle;
+        TaskbarHelper.SetClickThrough(hwnd, _settings.Settings.ClickThroughEnabled);
     }
 
     private void OnTopmostTimerTick(object? sender, EventArgs e)
@@ -69,10 +90,11 @@ public partial class OverlayWindow : Window
         _topmostTimer?.Stop();
         _topmostTimer = null;
 
-        // Save position
+        _settings.SettingsSaved -= OnSettingsSaved;
+
+        // Save position without disabling auto-position unless the user dragged.
         _settings.Settings.OverlayLeft = Left;
         _settings.Settings.OverlayTop = Top;
-        _settings.Settings.OverlayAutoPosition = false;
         _settings.Save();
 
         // Dispose the ViewModel

@@ -1,8 +1,11 @@
 ﻿using System;
+using System.IO;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using Microsoft.Win32;
 using Microsoft.Extensions.DependencyInjection;
 using NetMonitorPro.App.ViewModels;
 using NetMonitorPro.App.Views;
@@ -46,6 +49,11 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
+        DispatcherUnhandledException += OnDispatcherUnhandledException;
+        AppDomain.CurrentDomain.UnhandledException += OnAppDomainUnhandledException;
+        TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
+        SystemEvents.PowerModeChanged += OnPowerModeChanged;
+
         // Build DI container
         var services = new ServiceCollection();
         ConfigureServices(services);
@@ -85,7 +93,15 @@ public partial class App : Application
         catch { /* Session start failed — non-critical */ }
 
         // Start alert service (eagerly to begin monitoring)
-        _serviceProvider.GetRequiredService<AlertService>();
+        var alerts = _serviceProvider.GetRequiredService<AlertService>();
+        try
+        {
+            var today = DateTime.Today.ToString("yyyy-MM-dd");
+            var (dayDown, dayUp, _, _) = await db.GetDaySummaryAsync(today);
+            alerts.SeedTodayUsage(dayDown, dayUp);
+        }
+        catch { /* Seed is best-effort */ }
+        alerts.AlertTriggered += OnAlertTriggered;
 
         // Take initial process snapshot (so first delta will be meaningful)
         try
@@ -95,13 +111,16 @@ public partial class App : Application
         }
         catch { /* Process tracking init failed — non-critical */ }
 
-        // Show overlay window
+        // Show overlay window unless the user asked to start minimized
         _overlayWindow = _serviceProvider.GetRequiredService<OverlayWindow>();
         SetWindowIcon(_overlayWindow);
-        _overlayWindow.Show();
+        if (!settingsService.Settings.StartMinimized)
+            _overlayWindow.Show();
 
         // Setup system tray icon
         SetupTrayIcon();
+        if (settingsService.Settings.StartMinimized && _showHideMenuItem != null)
+            _showHideMenuItem.IsChecked = false;
 
         // Start usage flush timer (every 30 seconds for better granularity)
         _usageFlushTimer = new DispatcherTimer
@@ -116,18 +135,14 @@ public partial class App : Application
     {
         lock (_usageLock)
         {
-            // FIX: Multiply speed by the actual interval duration to get real bytes
-            var settings = _serviceProvider?.GetService<ISettingsService>();
-            var intervalSec = (settings?.Settings.UpdateIntervalMs ?? 1000) / 1000.0;
-
-            _accumulatedDown += (long)(stats.DownloadBytesPerSecond * intervalSec);
-            _accumulatedUp += (long)(stats.UploadBytesPerSecond * intervalSec);
+            _accumulatedDown += Math.Max(0, stats.DownloadBytesDelta);
+            _accumulatedUp += Math.Max(0, stats.UploadBytesDelta);
             _peakDown = Math.Max(_peakDown, stats.DownloadBytesPerSecond);
             _peakUp = Math.Max(_peakUp, stats.UploadBytesPerSecond);
 
             // Track session totals
-            _sessionTotalDown += (long)(stats.DownloadBytesPerSecond * intervalSec);
-            _sessionTotalUp += (long)(stats.UploadBytesPerSecond * intervalSec);
+            _sessionTotalDown += Math.Max(0, stats.DownloadBytesDelta);
+            _sessionTotalUp += Math.Max(0, stats.UploadBytesDelta);
             _sessionTickCount++;
         }
     }
@@ -375,10 +390,96 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         _usageFlushTimer?.Stop();
         _trayIcon?.Dispose();
         _serviceProvider?.Dispose();
         base.OnExit(e);
+    }
+
+    private void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
+    {
+        if (e.Mode != PowerModes.Resume) return;
+
+        try
+        {
+            _serviceProvider?.GetService<INetworkMonitorService>()?.ResetCounters();
+        }
+        catch { /* Resume reseed is best-effort */ }
+    }
+
+    private async void OnAlertTriggered(string type, string message)
+    {
+        try
+        {
+            var db = _serviceProvider?.GetService<DatabaseService>();
+            if (db != null)
+            {
+                var severity = type == "Disconnect" ? "CRITICAL" : "WARNING";
+                await db.LogEventAsync(type.ToUpperInvariant(), message, severity);
+            }
+        }
+        catch { /* Event log is best-effort */ }
+
+        try
+        {
+            _trayIcon?.ShowNotification("NetMonitor Pro", message);
+        }
+        catch
+        {
+            // Tray balloon failed — the event is still stored
+        }
+    }
+
+    private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
+    {
+        LogCrash("UI Thread", e.Exception);
+        e.Handled = true;
+        MessageBox.Show(
+            $"An unexpected error occurred:\n\n{e.Exception.Message}\n\nDetails have been logged to crash.log.",
+            "NetMonitor Pro — Error",
+            MessageBoxButton.OK,
+            MessageBoxImage.Warning);
+    }
+
+    private void OnAppDomainUnhandledException(object sender, UnhandledExceptionEventArgs e)
+    {
+        if (e.ExceptionObject is Exception ex)
+            LogCrash("Background Thread", ex);
+        else
+            WriteCrashLog($"[{DateTime.Now:O}] NON-CLR EXCEPTION on Background Thread: {e.ExceptionObject}");
+    }
+
+    private void OnUnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e)
+    {
+        LogCrash("Async Task", e.Exception?.InnerException ?? e.Exception!);
+        e.SetObserved();
+    }
+
+    private static void LogCrash(string source, Exception ex)
+    {
+        var msg = $"[{DateTime.Now:O}] UNHANDLED on {source}:\n" +
+                  $"  Type: {ex.GetType().FullName}\n" +
+                  $"  Message: {ex.Message}\n" +
+                  $"  Stack:\n{ex.StackTrace}\n" +
+                  (ex.InnerException != null
+                      ? $"  Inner: {ex.InnerException.GetType().FullName}: {ex.InnerException.Message}\n"
+                      : "") +
+                  new string('-', 60) + "\n";
+        WriteCrashLog(msg);
+    }
+
+    private static void WriteCrashLog(string text)
+    {
+        try
+        {
+            var dir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "NetMonitorPro");
+            Directory.CreateDirectory(dir);
+            File.AppendAllText(Path.Combine(dir, "crash.log"), text);
+        }
+        catch { /* Last resort — can't even log */ }
     }
 }
 

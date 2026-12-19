@@ -24,6 +24,7 @@ public sealed class SettingsService : ISettingsService
         Path.Combine(SettingsDir, "settings.json");
 
     public AppSettings Settings { get; private set; } = new();
+    public event EventHandler? SettingsSaved;
 
     public void Load()
     {
@@ -55,6 +56,7 @@ public sealed class SettingsService : ISettingsService
         }
 
         ApplyAutoStart(Settings.LaunchOnStartup);
+        SettingsSaved?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>

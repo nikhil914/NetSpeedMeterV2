@@ -328,10 +328,8 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
         DownloadSpeed = NetworkStats.FormatSpeed(stats.DownloadBytesPerSecond, SpeedUnitBits);
         UploadSpeed = NetworkStats.FormatSpeed(stats.UploadBytesPerSecond, SpeedUnitBits);
 
-        // Accumulate session totals (multiply by interval to get actual bytes transferred)
-        var intervalSec = (_settings.Settings.UpdateIntervalMs) / 1000.0;
-        _sessionTotalDown += (long)(stats.DownloadBytesPerSecond * intervalSec);
-        _sessionTotalUp += (long)(stats.UploadBytesPerSecond * intervalSec);
+        _sessionTotalDown += Math.Max(0, stats.DownloadBytesDelta);
+        _sessionTotalUp += Math.Max(0, stats.UploadBytesDelta);
         SessionDownloaded = FormatBytes(_sessionTotalDown);
         SessionUploaded = FormatBytes(_sessionTotalUp);
 
@@ -397,6 +395,7 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
         s.SelectedTheme = SelectedTheme;
         s.SpeedUnitBits = SpeedUnitBits;
         _settings.Save();
+        _monitor.ApplySettings();
         SettingsStatus = "✓ Settings saved";
     }
 
