@@ -28,6 +28,9 @@
     <Window.ContextMenu>
         <ContextMenu>
             <MenuItem Header="👁  Show / Hide Overlay" Click="ToggleOverlay_Click"/>
+            <MenuItem Header="📌 Taskbar Window" Click="ToggleTaskbar_Click"/>
+            <MenuItem Header="📡 Select Connection" x:Name="AdapterMenu"/>
+            <MenuItem Header="🔄 Refresh Connections" Click="RefreshConnections_Click"/>
             <MenuItem Header="📊 Open Dashboard" Click="OpenDashboard_Click"/>
             <Separator/>
             <MenuItem Header="📌 Always On Top" IsCheckable="True" 

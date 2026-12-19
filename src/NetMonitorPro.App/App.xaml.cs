@@ -14,6 +14,7 @@ using NetMonitorPro.Core.Models;
 using NetMonitorPro.Core.Services;
 using NetMonitorPro.App.Services;
 using NetMonitorPro.Data.Repositories;
+using NetMonitorPro.Native.WindowsAPI;
 using H.NotifyIcon;
 
 namespace NetMonitorPro.App;
@@ -28,6 +29,9 @@ public partial class App : Application
     private OverlayWindow? _overlayWindow;
     private DashboardWindow? _dashboardWindow;
     private System.Windows.Controls.MenuItem? _showHideMenuItem;
+    private System.Windows.Controls.MenuItem? _taskbarMenuItem;
+    private System.Windows.Controls.MenuItem? _adapterMenuItem;
+    private readonly List<TaskbarWindow> _taskbarWindows = new();
 
     // Usage history tracking
     private DispatcherTimer? _usageFlushTimer;
@@ -121,6 +125,10 @@ public partial class App : Application
         SetupTrayIcon();
         if (settingsService.Settings.StartMinimized && _showHideMenuItem != null)
             _showHideMenuItem.IsChecked = false;
+
+        settingsService.SettingsSaved += (_, _) => Dispatcher.Invoke(ApplyLiveSettings);
+        monitor.AdaptersChanged += (_, _) => Dispatcher.Invoke(RebuildAdapterMenus);
+        ApplyLiveSettings();
 
         // Start usage flush timer (every 30 seconds for better granularity)
         _usageFlushTimer = new DispatcherTimer
@@ -224,6 +232,7 @@ public partial class App : Application
         // ViewModels (transient — one per window)
         services.AddTransient<OverlayViewModel>();
         services.AddTransient<DashboardViewModel>();
+        services.AddSingleton<TaskbarViewModel>();
 
         // Views
         services.AddTransient<OverlayWindow>();
@@ -286,6 +295,19 @@ public partial class App : Application
         _showHideMenuItem.Click += (_, _) => ToggleOverlayVisibility();
         menu.Items.Add(_showHideMenuItem);
 
+        _taskbarMenuItem = new System.Windows.Controls.MenuItem
+        {
+            Header = "📌  Show Taskbar Window",
+            IsCheckable = true,
+            IsChecked = _serviceProvider?.GetService<ISettingsService>()?.Settings.ShowTaskbarWindow ?? false
+        };
+        _taskbarMenuItem.Click += (_, _) => SetTaskbarWindowVisible(_taskbarMenuItem.IsChecked);
+        menu.Items.Add(_taskbarMenuItem);
+
+        _adapterMenuItem = new System.Windows.Controls.MenuItem { Header = "📡  Select Connection" };
+        menu.Items.Add(_adapterMenuItem);
+        RebuildAdapterMenus();
+
         var dashboard = new System.Windows.Controls.MenuItem { Header = "📊  Open Dashboard" };
         dashboard.Click += (_, _) => OpenDashboard();
         menu.Items.Add(dashboard);
@@ -297,6 +319,113 @@ public partial class App : Application
         menu.Items.Add(quit);
 
         return menu;
+    }
+
+    public void ApplySelectedAdapter()
+    {
+        _serviceProvider?.GetService<INetworkMonitorService>()?.ApplySettings();
+        RebuildAdapterMenus();
+    }
+
+    public void RefreshConnections()
+    {
+        _serviceProvider?.GetService<INetworkMonitorService>()?.RefreshAdapters();
+        RebuildAdapterMenus();
+    }
+
+    public void SetTaskbarWindowVisible(bool visible)
+    {
+        var settings = _serviceProvider?.GetService<ISettingsService>();
+        if (settings == null) return;
+
+        settings.Settings.ShowTaskbarWindow = visible;
+        settings.Save();
+        if (_taskbarMenuItem != null)
+            _taskbarMenuItem.IsChecked = visible;
+        RefreshTaskbarWindows();
+    }
+
+    private void ApplyLiveSettings()
+    {
+        var settings = _serviceProvider?.GetService<ISettingsService>();
+        if (settings == null) return;
+
+        if (_taskbarMenuItem != null)
+            _taskbarMenuItem.IsChecked = settings.Settings.ShowTaskbarWindow;
+
+        RefreshTaskbarWindows();
+        RebuildAdapterMenus();
+    }
+
+    private void RefreshTaskbarWindows()
+    {
+        foreach (var window in _taskbarWindows)
+        {
+            window.Close();
+        }
+        _taskbarWindows.Clear();
+
+        var settings = _serviceProvider?.GetService<ISettingsService>();
+        var vm = _serviceProvider?.GetService<TaskbarViewModel>();
+        if (settings == null || vm == null || !settings.Settings.ShowTaskbarWindow)
+            return;
+
+        foreach (var monitor in MonitorHelper.GetMonitors())
+        {
+            if (!monitor.IsPrimary && !settings.Settings.ShowTaskbarOnSecondary)
+                continue;
+
+            var window = new TaskbarWindow(vm, monitor);
+            _taskbarWindows.Add(window);
+            window.Show();
+        }
+    }
+
+    private void RebuildAdapterMenus()
+    {
+        if (_adapterMenuItem == null) return;
+
+        _adapterMenuItem.Items.Clear();
+        var settings = _serviceProvider?.GetService<ISettingsService>();
+        var monitor = _serviceProvider?.GetService<INetworkMonitorService>();
+        if (settings == null || monitor == null) return;
+
+        var auto = new System.Windows.Controls.MenuItem
+        {
+            Header = "Auto select",
+            IsCheckable = true,
+            IsChecked = string.IsNullOrEmpty(settings.Settings.SelectedAdapterName)
+        };
+        auto.Click += (_, _) =>
+        {
+            settings.Settings.SelectedAdapterName = null;
+            settings.Save();
+            ApplySelectedAdapter();
+        };
+        _adapterMenuItem.Items.Add(auto);
+
+        var refresh = new System.Windows.Controls.MenuItem { Header = "Refresh connection list" };
+        refresh.Click += (_, _) => RefreshConnections();
+        _adapterMenuItem.Items.Add(refresh);
+        _adapterMenuItem.Items.Add(new System.Windows.Controls.Separator());
+
+        foreach (var adapter in monitor.GetAdapters())
+        {
+            var item = new System.Windows.Controls.MenuItem
+            {
+                Header = $"{adapter.Name} ({adapter.Status})",
+                IsCheckable = true,
+                IsChecked = adapter.Name == settings.Settings.SelectedAdapterName
+            };
+            var name = adapter.Name;
+            item.Click += (_, _) =>
+            {
+                settings.Settings.SelectedAdapterName = name;
+                settings.Save();
+                ApplySelectedAdapter();
+            };
+            _adapterMenuItem.Items.Add(item);
+        }
     }
 
     public void OpenDashboard()
@@ -381,6 +510,10 @@ public partial class App : Application
 
         var dbDispose = _serviceProvider?.GetService<DatabaseService>();
         dbDispose?.Dispose();
+
+        foreach (var window in _taskbarWindows)
+            window.Close();
+        _taskbarWindows.Clear();
 
         _trayIcon?.Dispose();
         _serviceProvider?.Dispose();

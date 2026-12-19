@@ -44,4 +44,10 @@ public class AppSettings
 
     // Speed display
     public bool SpeedUnitBits { get; set; } = false; // false = Bytes/s, true = bits/s
+
+    // Taskbar window
+    public bool ShowTaskbarWindow { get; set; } = false;
+    public bool ShowTaskbarOnSecondary { get; set; } = false;
+    public bool ShowHardwareMetrics { get; set; } = false;
+    public bool AutoAdaptTheme { get; set; } = false;
 }

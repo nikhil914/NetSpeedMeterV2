@@ -768,6 +768,22 @@
                                 <CheckBox IsChecked="{Binding ClickThroughEnabled}" VerticalAlignment="Center"/>
                                 <TextBlock Text="Click-Through Overlay" Foreground="{DynamicResource TextPrimary}" FontSize="13" Margin="8,0,0,0" VerticalAlignment="Center"/>
                             </StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,6">
+                                <CheckBox IsChecked="{Binding ShowTaskbarWindow}" VerticalAlignment="Center"/>
+                                <TextBlock Text="Show Taskbar Window" Foreground="{DynamicResource TextPrimary}" FontSize="13" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,6">
+                                <CheckBox IsChecked="{Binding ShowTaskbarOnSecondary}" VerticalAlignment="Center"/>
+                                <TextBlock Text="Show Taskbar Window on Secondary Monitors" Foreground="{DynamicResource TextPrimary}" FontSize="13" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,6">
+                                <CheckBox IsChecked="{Binding ShowHardwareMetrics}" VerticalAlignment="Center"/>
+                                <TextBlock Text="Show CPU and RAM on Overlay / Taskbar" Foreground="{DynamicResource TextPrimary}" FontSize="13" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,6">
+                                <CheckBox IsChecked="{Binding AutoAdaptTheme}" VerticalAlignment="Center"/>
+                                <TextBlock Text="Auto-adapt Light/Dark Theme to Windows" Foreground="{DynamicResource TextPrimary}" FontSize="13" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                            </StackPanel>
                         </StackPanel>
                     </Border>
 
@@ -778,8 +794,12 @@
 
                             <StackPanel Margin="0,6">
                                 <TextBlock Text="Network Adapter" Foreground="{DynamicResource TextSecondary}" FontSize="12" Margin="0,0,0,4"/>
-                                <ComboBox ItemsSource="{Binding AvailableAdapters}" SelectedItem="{Binding SelectedAdapterName}"
-                                          Width="250" HorizontalAlignment="Left" FontSize="13"/>
+                                <StackPanel Orientation="Horizontal">
+                                    <ComboBox ItemsSource="{Binding AvailableAdapters}" SelectedItem="{Binding SelectedAdapterName}"
+                                              Width="250" HorizontalAlignment="Left" FontSize="13"/>
+                                    <Button Content="Refresh" Command="{Binding RefreshAdaptersCommand}"
+                                            Style="{StaticResource ActionButton}" Margin="8,0,0,0" Padding="12,6"/>
+                                </StackPanel>
                             </StackPanel>
 
                             <StackPanel Margin="0,10">

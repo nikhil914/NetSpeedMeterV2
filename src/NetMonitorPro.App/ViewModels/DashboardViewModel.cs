@@ -150,6 +150,18 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
     private bool _clickThroughEnabled;
 
     [ObservableProperty]
+    private bool _showTaskbarWindow;
+
+    [ObservableProperty]
+    private bool _showTaskbarOnSecondary;
+
+    [ObservableProperty]
+    private bool _showHardwareMetrics;
+
+    [ObservableProperty]
+    private bool _autoAdaptTheme;
+
+    [ObservableProperty]
     private int _updateIntervalMs;
 
     [ObservableProperty]
@@ -310,6 +322,10 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
         StartMinimized = s.StartMinimized;
         LaunchOnStartup = s.LaunchOnStartup;
         ClickThroughEnabled = s.ClickThroughEnabled;
+        ShowTaskbarWindow = s.ShowTaskbarWindow;
+        ShowTaskbarOnSecondary = s.ShowTaskbarOnSecondary;
+        ShowHardwareMetrics = s.ShowHardwareMetrics;
+        AutoAdaptTheme = s.AutoAdaptTheme;
         UpdateIntervalMs = s.UpdateIntervalMs;
         BackgroundOpacity = s.BackgroundOpacity;
         AlertOnSpeedDrop = s.AlertOnSpeedDrop;
@@ -377,6 +393,15 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
+    private void RefreshAdapters()
+    {
+        _monitor.RefreshAdapters();
+        LoadAvailableAdapters();
+        LoadAdapters();
+        SettingsStatus = "Connection list refreshed";
+    }
+
+    [RelayCommand]
     private void SaveSettings()
     {
         var s = _settings.Settings;
@@ -384,6 +409,10 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
         s.StartMinimized = StartMinimized;
         s.LaunchOnStartup = LaunchOnStartup;
         s.ClickThroughEnabled = ClickThroughEnabled;
+        s.ShowTaskbarWindow = ShowTaskbarWindow;
+        s.ShowTaskbarOnSecondary = ShowTaskbarOnSecondary;
+        s.ShowHardwareMetrics = ShowHardwareMetrics;
+        s.AutoAdaptTheme = AutoAdaptTheme;
         s.UpdateIntervalMs = UpdateIntervalMs;
         s.BackgroundOpacity = BackgroundOpacity;
         s.AlertOnSpeedDrop = AlertOnSpeedDrop;
@@ -408,6 +437,10 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
         s.StartMinimized = fresh.StartMinimized;
         s.LaunchOnStartup = fresh.LaunchOnStartup;
         s.ClickThroughEnabled = fresh.ClickThroughEnabled;
+        s.ShowTaskbarWindow = fresh.ShowTaskbarWindow;
+        s.ShowTaskbarOnSecondary = fresh.ShowTaskbarOnSecondary;
+        s.ShowHardwareMetrics = fresh.ShowHardwareMetrics;
+        s.AutoAdaptTheme = fresh.AutoAdaptTheme;
         s.UpdateIntervalMs = fresh.UpdateIntervalMs;
         s.BackgroundOpacity = fresh.BackgroundOpacity;
         s.AlertOnSpeedDrop = fresh.AlertOnSpeedDrop;

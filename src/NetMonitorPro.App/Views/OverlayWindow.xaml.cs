@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Threading;
+using Microsoft.Extensions.DependencyInjection;
 using NetMonitorPro.App.ViewModels;
 using NetMonitorPro.Core.Interfaces;
 using NetMonitorPro.Native.WindowsAPI;
@@ -23,8 +24,62 @@ public partial class OverlayWindow : Window
         _settings = settings;
 
         Loaded += OnLoaded;
+        Loaded += (_, _) => RebuildAdapterMenu();
         Closing += OnClosing;
         _settings.SettingsSaved += OnSettingsSaved;
+    }
+
+    private void RebuildAdapterMenu()
+    {
+        if (AdapterMenu == null) return;
+        AdapterMenu.Items.Clear();
+
+        var monitor = App.Services?.GetService(typeof(INetworkMonitorService)) as INetworkMonitorService;
+        if (monitor == null) return;
+
+        var auto = new System.Windows.Controls.MenuItem
+        {
+            Header = "Auto select",
+            IsCheckable = true,
+            IsChecked = string.IsNullOrEmpty(_settings.Settings.SelectedAdapterName)
+        };
+        auto.Click += (_, _) => SelectAdapter(null);
+        AdapterMenu.Items.Add(auto);
+
+        foreach (var adapter in monitor.GetAdapters())
+        {
+            var item = new System.Windows.Controls.MenuItem
+            {
+                Header = adapter.Name,
+                IsCheckable = true,
+                IsChecked = adapter.Name == _settings.Settings.SelectedAdapterName
+            };
+            var name = adapter.Name;
+            item.Click += (_, _) => SelectAdapter(name);
+            AdapterMenu.Items.Add(item);
+        }
+    }
+
+    private void SelectAdapter(string? name)
+    {
+        _settings.Settings.SelectedAdapterName = name;
+        _settings.Save();
+        if (Application.Current is App app)
+            app.ApplySelectedAdapter();
+        RebuildAdapterMenu();
+    }
+
+    private void ToggleTaskbar_Click(object sender, RoutedEventArgs e)
+    {
+        if (Application.Current is App app)
+            app.SetTaskbarWindowVisible(!_settings.Settings.ShowTaskbarWindow);
+    }
+
+    private void RefreshConnections_Click(object sender, RoutedEventArgs e)
+    {
+        if (Application.Current is App app)
+            app.RefreshConnections();
+        RebuildAdapterMenu();
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
