@@ -49,11 +49,9 @@ public sealed class ProcessNetworkTracker : IDisposable
 
         try
         {
-            // Get all active TCP connections with their owning PIDs
-            var tcpConnections = IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpConnections();
-            var tcpListeners = IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners();
-
-            // Map PIDs to process info using Performance Counters
+            // Only consider processes that currently own a TCP connection so
+            // disk-only I/O does not inflate the Top Applications list.
+            var connectedPids = GetConnectedProcessIds();
             var processes = Process.GetProcesses();
 
             foreach (var proc in processes)
@@ -61,6 +59,7 @@ public sealed class ProcessNetworkTracker : IDisposable
                 try
                 {
                     if (proc.Id == 0) continue; // System Idle
+                    if (!connectedPids.Contains(proc.Id)) continue;
 
                     // Use performance counter to get IO bytes
                     long ioRead = 0, ioWrite = 0;
@@ -104,6 +103,74 @@ public sealed class ProcessNetworkTracker : IDisposable
 
         return result;
     }
+
+    private static HashSet<int> GetConnectedProcessIds()
+    {
+        var pids = new HashSet<int>();
+        try
+        {
+            foreach (var row in GetExtendedTcpTable())
+                pids.Add(row);
+        }
+        catch
+        {
+            // Fall back to the managed TCP table, which does not expose PIDs.
+            // In that case keep the previous behavior of sampling every process.
+            foreach (var proc in Process.GetProcesses())
+                pids.Add(proc.Id);
+        }
+
+        return pids;
+    }
+
+    private static List<int> GetExtendedTcpTable()
+    {
+        var pids = new List<int>();
+        int bufferSize = 0;
+        GetExtendedTcpTable(IntPtr.Zero, ref bufferSize, true, 2, TcpTableClass.TcpTableOwnerPidAll, 0);
+        var buffer = Marshal.AllocHGlobal(bufferSize);
+        try
+        {
+            uint result = GetExtendedTcpTable(buffer, ref bufferSize, true, 2, TcpTableClass.TcpTableOwnerPidAll, 0);
+            if (result != 0) return pids;
+
+            int rowCount = Marshal.ReadInt32(buffer);
+            IntPtr rowPtr = buffer + 4;
+            int rowSize = Marshal.SizeOf<MIB_TCPROW_OWNER_PID>();
+            for (int i = 0; i < rowCount; i++)
+            {
+                var row = Marshal.PtrToStructure<MIB_TCPROW_OWNER_PID>(rowPtr);
+                if (row.owningPid > 0)
+                    pids.Add((int)row.owningPid);
+                rowPtr += rowSize;
+            }
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+        }
+
+        return pids;
+    }
+
+    private enum TcpTableClass
+    {
+        TcpTableOwnerPidAll = 5
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MIB_TCPROW_OWNER_PID
+    {
+        public uint state;
+        public uint localAddr;
+        public uint localPort;
+        public uint remoteAddr;
+        public uint remotePort;
+        public uint owningPid;
+    }
+
+    [DllImport("iphlpapi.dll", SetLastError = true)]
+    private static extern uint GetExtendedTcpTable(IntPtr pTcpTable, ref int dwOutBufLen, bool sort, int ipVersion, TcpTableClass tblClass, uint reserved);
 
     private static long GetProcessIoReadBytes(Process proc)
     {

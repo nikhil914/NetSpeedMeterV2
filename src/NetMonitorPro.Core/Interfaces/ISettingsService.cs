@@ -8,6 +8,7 @@ namespace NetMonitorPro.Core.Interfaces;
 public interface ISettingsService
 {
     AppSettings Settings { get; }
+    event EventHandler? SettingsSaved;
     void Load();
     void Save();
 }

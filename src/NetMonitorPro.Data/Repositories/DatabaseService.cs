@@ -71,10 +71,11 @@ public sealed class DatabaseService : IDisposable
     {
         var fromStr = from.ToString("yyyy-MM-dd");
         var toStr = to.ToString("yyyy-MM-dd");
-        return await _db.Table<DailyUsage>()
-            .Where(d => d.Date.CompareTo(fromStr) >= 0 && d.Date.CompareTo(toStr) <= 0)
+        var rows = await _db.Table<DailyUsage>().ToListAsync();
+        return rows
+            .Where(d => string.CompareOrdinal(d.Date, fromStr) >= 0 && string.CompareOrdinal(d.Date, toStr) <= 0)
             .OrderBy(d => d.Date)
-            .ToListAsync();
+            .ToList();
     }
 
     // ──────────── HourlyUsage ────────────
@@ -142,9 +143,9 @@ public sealed class DatabaseService : IDisposable
     public async Task<(long BytesDown, long BytesUp, long PeakDown, long PeakUp)> GetMonthSummaryAsync(int year, int month)
     {
         var prefix = $"{year:D4}-{month:D2}";
-        var rows = await _db.Table<DailyUsage>()
-            .Where(d => d.Date.StartsWith(prefix))
-            .ToListAsync();
+        var rows = (await _db.Table<DailyUsage>().ToListAsync())
+            .Where(d => d.Date.StartsWith(prefix, StringComparison.Ordinal))
+            .ToList();
 
         return (
             rows.Sum(r => r.BytesDownloaded),
@@ -161,10 +162,11 @@ public sealed class DatabaseService : IDisposable
     {
         var from = endDate.AddDays(-6).ToString("yyyy-MM-dd");
         var to = endDate.ToString("yyyy-MM-dd");
-        return await _db.Table<DailyUsage>()
-            .Where(d => d.Date.CompareTo(from) >= 0 && d.Date.CompareTo(to) <= 0)
+        var rows = await _db.Table<DailyUsage>().ToListAsync();
+        return rows
+            .Where(d => string.CompareOrdinal(d.Date, from) >= 0 && string.CompareOrdinal(d.Date, to) <= 0)
             .OrderBy(d => d.Date)
-            .ToListAsync();
+            .ToList();
     }
 
     // ──────────── ProcessHistory ────────────
@@ -207,9 +209,9 @@ public sealed class DatabaseService : IDisposable
     public async Task<List<ProcessHistory>> GetProcessUsageRangeAsync(string fromDate, string toDate)
     {
         // Get all process history within the date range, then aggregate in-memory
-        var rows = await _db.Table<ProcessHistory>()
-            .Where(p => p.Date.CompareTo(fromDate) >= 0 && p.Date.CompareTo(toDate) <= 0)
-            .ToListAsync();
+        var rows = (await _db.Table<ProcessHistory>().ToListAsync())
+            .Where(p => string.CompareOrdinal(p.Date, fromDate) >= 0 && string.CompareOrdinal(p.Date, toDate) <= 0)
+            .ToList();
 
         // Aggregate by process name
         return rows

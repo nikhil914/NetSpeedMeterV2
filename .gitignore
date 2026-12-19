@@ -69,5 +69,5 @@ installer/
 ## Code signing certificate (contains private key)
 *.pfx
 
-## Generated icon
-src/logo/*.ico
+## Generated icon leftovers
+src/logo/*.tmp.ico

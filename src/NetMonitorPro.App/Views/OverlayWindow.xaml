@@ -28,6 +28,9 @@
     <Window.ContextMenu>
         <ContextMenu>
             <MenuItem Header="👁  Show / Hide Overlay" Click="ToggleOverlay_Click"/>
+            <MenuItem Header="📌 Taskbar Window" Click="ToggleTaskbar_Click"/>
+            <MenuItem Header="📡 Select Connection" x:Name="AdapterMenu"/>
+            <MenuItem Header="🔄 Refresh Connections" Click="RefreshConnections_Click"/>
             <MenuItem Header="📊 Open Dashboard" Click="OpenDashboard_Click"/>
             <Separator/>
             <MenuItem Header="📌 Always On Top" IsCheckable="True" 
@@ -88,6 +91,14 @@
                            VerticalAlignment="Center" Margin="3,2,0,0"
                            FontFamily="Segoe UI"/>
             </StackPanel>
+
+            <Border Width="1" Height="18" Background="{DynamicResource OverlaySeparator}" Margin="12,0"
+                    VerticalAlignment="Center"
+                    Visibility="{Binding ShowHardwareMetrics, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+            <TextBlock Text="{Binding HardwareText}" FontSize="11"
+                       Foreground="{DynamicResource OverlayDownloadUnitColor}"
+                       VerticalAlignment="Center"
+                       Visibility="{Binding ShowHardwareMetrics, Converter={StaticResource BooleanToVisibilityConverter}}"/>
         </StackPanel>
     </Border>
 </Window>

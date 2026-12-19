@@ -7,9 +7,12 @@ public class NetworkStats
 {
     public long DownloadBytesPerSecond { get; set; }
     public long UploadBytesPerSecond { get; set; }
+    public long DownloadBytesDelta { get; set; }
+    public long UploadBytesDelta { get; set; }
     public long TotalBytesReceived { get; set; }
     public long TotalBytesSent { get; set; }
     public string AdapterName { get; set; } = string.Empty;
+    public bool IsConnected { get; set; }
     public DateTime Timestamp { get; set; } = DateTime.Now;
 
     public string FormattedDownloadSpeed => FormatSpeed(DownloadBytesPerSecond);

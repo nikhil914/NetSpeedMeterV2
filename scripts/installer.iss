@@ -9,7 +9,7 @@
 ;   - Uses the app logo as installer icon
 
 #define MyAppName "NetMonitorPro"
-#define MyAppVersion "1.2.0"
+#define MyAppVersion "1.3.0"
 #define MyAppPublisher "NetMonitorPro"
 #define MyAppURL "https://github.com/nikhil914/NetSpeedMeterV2"
 #define MyAppExeName "NetMonitorPro.exe"
@@ -36,9 +36,7 @@ PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
-LicenseFile=
-; Uncomment and set if you have a license file:
-; LicenseFile=..\LICENSE
+LicenseFile=..\LICENSE
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"

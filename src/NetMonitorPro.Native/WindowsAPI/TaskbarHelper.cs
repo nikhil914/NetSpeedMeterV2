@@ -37,10 +37,21 @@ public static class TaskbarHelper
     private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter,
         int X, int Y, int cx, int cy, uint uFlags);
 
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+
     private static readonly IntPtr HWND_TOPMOST = new(-1);
     private const uint SWP_NOMOVE = 0x0002;
     private const uint SWP_NOSIZE = 0x0001;
     private const uint SWP_NOACTIVATE = 0x0010;
+    private const int GWL_EXSTYLE = -20;
+    private const int WS_EX_TRANSPARENT = 0x00000020;
+    private const int WS_EX_LAYERED = 0x00080000;
+    private const int WS_EX_TOOLWINDOW = 0x00000080;
+    private const int WS_EX_NOACTIVATE = 0x08000000;
 
     private const uint ABM_GETTASKBARPOS = 5;
     private const uint ABE_LEFT = 0;
@@ -112,5 +123,31 @@ public static class TaskbarHelper
     {
         SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+
+    /// <summary>
+    /// Enables or disables mouse click-through on a layered window.
+    /// </summary>
+    public static void SetClickThrough(IntPtr hwnd, bool enabled)
+    {
+        if (hwnd == IntPtr.Zero) return;
+
+        int exStyle = GetWindowLong(hwnd, GWL_EXSTYLE);
+        if (enabled)
+            exStyle |= WS_EX_LAYERED | WS_EX_TRANSPARENT;
+        else
+            exStyle &= ~WS_EX_TRANSPARENT;
+
+        SetWindowLong(hwnd, GWL_EXSTYLE, exStyle);
+    }
+
+    /// <summary>
+    /// Marks a window as a tool window so it stays off the taskbar and Alt-Tab list.
+    /// </summary>
+    public static void MakeToolWindow(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero) return;
+        int exStyle = GetWindowLong(hwnd, GWL_EXSTYLE);
+        SetWindowLong(hwnd, GWL_EXSTYLE, exStyle | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE);
     }
 }

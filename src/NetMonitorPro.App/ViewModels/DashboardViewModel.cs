@@ -1,4 +1,6 @@
 using System.Collections.ObjectModel;
+using System.Net.Http;
+using System.Windows;
 using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -53,6 +55,15 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     private ObservableCollection<AdapterInfo> _adapters = new();
+
+    [ObservableProperty]
+    private string _publicIpAddress = "—";
+
+    [ObservableProperty]
+    private ObservableCollection<CalendarDayItem> _calendarDays = new();
+
+    [ObservableProperty]
+    private string _calendarTitle = DateTime.Now.ToString("MMMM yyyy");
 
     // Real-time speed chart
     public ISeries[] SpeedSeries { get; }
@@ -148,6 +159,18 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     private bool _clickThroughEnabled;
+
+    [ObservableProperty]
+    private bool _showTaskbarWindow;
+
+    [ObservableProperty]
+    private bool _showTaskbarOnSecondary;
+
+    [ObservableProperty]
+    private bool _showHardwareMetrics;
+
+    [ObservableProperty]
+    private bool _autoAdaptTheme;
 
     [ObservableProperty]
     private int _updateIntervalMs;
@@ -310,6 +333,10 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
         StartMinimized = s.StartMinimized;
         LaunchOnStartup = s.LaunchOnStartup;
         ClickThroughEnabled = s.ClickThroughEnabled;
+        ShowTaskbarWindow = s.ShowTaskbarWindow;
+        ShowTaskbarOnSecondary = s.ShowTaskbarOnSecondary;
+        ShowHardwareMetrics = s.ShowHardwareMetrics;
+        AutoAdaptTheme = s.AutoAdaptTheme;
         UpdateIntervalMs = s.UpdateIntervalMs;
         BackgroundOpacity = s.BackgroundOpacity;
         AlertOnSpeedDrop = s.AlertOnSpeedDrop;
@@ -328,10 +355,8 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
         DownloadSpeed = NetworkStats.FormatSpeed(stats.DownloadBytesPerSecond, SpeedUnitBits);
         UploadSpeed = NetworkStats.FormatSpeed(stats.UploadBytesPerSecond, SpeedUnitBits);
 
-        // Accumulate session totals (multiply by interval to get actual bytes transferred)
-        var intervalSec = (_settings.Settings.UpdateIntervalMs) / 1000.0;
-        _sessionTotalDown += (long)(stats.DownloadBytesPerSecond * intervalSec);
-        _sessionTotalUp += (long)(stats.UploadBytesPerSecond * intervalSec);
+        _sessionTotalDown += Math.Max(0, stats.DownloadBytesDelta);
+        _sessionTotalUp += Math.Max(0, stats.UploadBytesDelta);
         SessionDownloaded = FormatBytes(_sessionTotalDown);
         SessionUploaded = FormatBytes(_sessionTotalUp);
 
@@ -351,7 +376,10 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
         CurrentPage = page;
 
         if (page == "Network")
+        {
             LoadAdapters();
+            _ = LoadPublicIpAsync();
+        }
         else if (page == "Settings")
             LoadAvailableAdapters();
         else if (page == "Usage")
@@ -379,6 +407,15 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
+    private void RefreshAdapters()
+    {
+        _monitor.RefreshAdapters();
+        LoadAvailableAdapters();
+        LoadAdapters();
+        SettingsStatus = "Connection list refreshed";
+    }
+
+    [RelayCommand]
     private void SaveSettings()
     {
         var s = _settings.Settings;
@@ -386,6 +423,10 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
         s.StartMinimized = StartMinimized;
         s.LaunchOnStartup = LaunchOnStartup;
         s.ClickThroughEnabled = ClickThroughEnabled;
+        s.ShowTaskbarWindow = ShowTaskbarWindow;
+        s.ShowTaskbarOnSecondary = ShowTaskbarOnSecondary;
+        s.ShowHardwareMetrics = ShowHardwareMetrics;
+        s.AutoAdaptTheme = AutoAdaptTheme;
         s.UpdateIntervalMs = UpdateIntervalMs;
         s.BackgroundOpacity = BackgroundOpacity;
         s.AlertOnSpeedDrop = AlertOnSpeedDrop;
@@ -397,6 +438,7 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
         s.SelectedTheme = SelectedTheme;
         s.SpeedUnitBits = SpeedUnitBits;
         _settings.Save();
+        _monitor.ApplySettings();
         SettingsStatus = "✓ Settings saved";
     }
 
@@ -409,6 +451,10 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
         s.StartMinimized = fresh.StartMinimized;
         s.LaunchOnStartup = fresh.LaunchOnStartup;
         s.ClickThroughEnabled = fresh.ClickThroughEnabled;
+        s.ShowTaskbarWindow = fresh.ShowTaskbarWindow;
+        s.ShowTaskbarOnSecondary = fresh.ShowTaskbarOnSecondary;
+        s.ShowHardwareMetrics = fresh.ShowHardwareMetrics;
+        s.AutoAdaptTheme = fresh.AutoAdaptTheme;
         s.UpdateIntervalMs = fresh.UpdateIntervalMs;
         s.BackgroundOpacity = fresh.BackgroundOpacity;
         s.AlertOnSpeedDrop = fresh.AlertOnSpeedDrop;
@@ -456,6 +502,7 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
         await _database.InitializeAsync();
         await LoadSummaryCardsAsync();
         await LoadUsageChartAsync();
+        await LoadHistoryCalendarAsync();
         await LoadTopAppsAsync();
         await LoadRecentSessionsAsync();
         await LoadRecentEventsAsync();
@@ -483,27 +530,33 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
             TodayPeakDown = NetworkStats.FormatSpeed(peakD);
             TodayPeakUp = NetworkStats.FormatSpeed(peakU);
 
-            // Weekly totals
-            var weekData = await _database.GetWeeklyUsageAsync(DateTime.Today);
-            var weekDown = weekData.Sum(d => d.BytesDownloaded);
-            var weekUp = weekData.Sum(d => d.BytesUploaded);
-            WeeklyDownloaded = FormatBytes(weekDown);
-            WeeklyUploaded = FormatBytes(weekUp);
-
-            // Monthly totals
-            var (monthDown, monthUp, _, _) = await _database.GetMonthSummaryAsync(DateTime.Now.Year, DateTime.Now.Month);
-            MonthlyDownloaded = FormatBytes(monthDown);
-            MonthlyUploaded = FormatBytes(monthUp);
-
-            // Average daily usage this month
-            var daysInMonth = DateTime.Now.Day;
-            if (daysInMonth > 0 && (monthDown + monthUp) > 0)
+            try
             {
-                var avgDay = (monthDown + monthUp) / daysInMonth;
-                AvgDailyUsage = FormatBytes(avgDay);
+                var weekData = await _database.GetWeeklyUsageAsync(DateTime.Today);
+                WeeklyDownloaded = FormatBytes(weekData.Sum(d => d.BytesDownloaded));
+                WeeklyUploaded = FormatBytes(weekData.Sum(d => d.BytesUploaded));
             }
-            else
+            catch
             {
+                WeeklyDownloaded = "—";
+                WeeklyUploaded = "—";
+            }
+
+            try
+            {
+                var (monthDown, monthUp, _, _) = await _database.GetMonthSummaryAsync(DateTime.Now.Year, DateTime.Now.Month);
+                MonthlyDownloaded = FormatBytes(monthDown);
+                MonthlyUploaded = FormatBytes(monthUp);
+
+                var daysInMonth = DateTime.Now.Day;
+                AvgDailyUsage = daysInMonth > 0 && (monthDown + monthUp) > 0
+                    ? FormatBytes((monthDown + monthUp) / daysInMonth)
+                    : "—";
+            }
+            catch
+            {
+                MonthlyDownloaded = "—";
+                MonthlyUploaded = "—";
                 AvgDailyUsage = "—";
             }
         }
@@ -864,11 +917,91 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
     {
         try
         {
+            _monitor.RefreshAdapters();
             Adapters = new ObservableCollection<AdapterInfo>(_monitor.GetAdapters());
         }
         catch
         {
             Adapters = new ObservableCollection<AdapterInfo>();
+        }
+    }
+
+    [RelayCommand]
+    private async Task LoadPublicIpAsync()
+    {
+        try
+        {
+            PublicIpAddress = "Looking up…";
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
+            var ip = (await http.GetStringAsync("https://api.ipify.org")).Trim();
+            PublicIpAddress = string.IsNullOrWhiteSpace(ip) ? "Unavailable" : ip;
+        }
+        catch
+        {
+            PublicIpAddress = "Unavailable";
+        }
+    }
+
+    [RelayCommand]
+    private void CopyAdapterDetails(AdapterInfo? adapter)
+    {
+        if (adapter == null) return;
+
+        var text =
+            $"{adapter.Name}\n" +
+            $"Status: {adapter.Status}\n" +
+            $"Type: {adapter.Type}\n" +
+            $"IPv4: {adapter.IPv4Address}\n" +
+            $"Subnet: {adapter.IPv4SubnetMask}\n" +
+            $"IPv6: {adapter.IPv6Address}\n" +
+            $"Gateway: {adapter.DefaultGateway}\n" +
+            $"DNS: {string.Join(", ", adapter.DnsServers)}\n" +
+            $"MAC: {adapter.MacAddress}\n" +
+            $"Link Speed: {adapter.FormattedSpeed}\n" +
+            $"Received: {FormatBytes(adapter.BytesReceived)}\n" +
+            $"Sent: {FormatBytes(adapter.BytesSent)}";
+
+        try { Clipboard.SetText(text); }
+        catch { /* Clipboard can be locked by another process */ }
+    }
+
+    private async Task LoadHistoryCalendarAsync()
+    {
+        try
+        {
+            var now = DateTime.Now;
+            CalendarTitle = now.ToString("MMMM yyyy");
+            var from = new DateTime(now.Year, now.Month, 1);
+            var to = from.AddMonths(1).AddDays(-1);
+            var rows = await _database.GetDailyUsageAsync(from, to);
+            var byDate = rows
+                .GroupBy(r => r.Date)
+                .ToDictionary(g => g.Key, g => g.Sum(x => x.BytesDownloaded + x.BytesUploaded));
+
+            long max = byDate.Count > 0 ? byDate.Values.Max() : 0;
+            var days = new ObservableCollection<CalendarDayItem>();
+            int startOffset = ((int)from.DayOfWeek + 6) % 7; // Monday-first
+            for (int i = 0; i < startOffset; i++)
+                days.Add(new CalendarDayItem { DayLabel = "", Total = "", Intensity = 0 });
+
+            for (int day = 1; day <= to.Day; day++)
+            {
+                var date = new DateTime(now.Year, now.Month, day).ToString("yyyy-MM-dd");
+                byDate.TryGetValue(date, out var total);
+                days.Add(new CalendarDayItem
+                {
+                    DayLabel = day.ToString(),
+                    Total = total > 0 ? FormatBytes(total) : "—",
+                    Intensity = max > 0 ? (double)total / max : 0,
+                    IsToday = day == now.Day
+                });
+            }
+
+            CalendarDays = days;
+        }
+        catch
+        {
+            CalendarDays = new ObservableCollection<CalendarDayItem>();
         }
     }
 
@@ -1014,4 +1147,12 @@ public class SpeedTestDisplayItem
     public string Upload { get; set; } = "—";
     public string Latency { get; set; } = "—";
     public string Server { get; set; } = "—";
+}
+
+public class CalendarDayItem
+{
+    public string DayLabel { get; set; } = string.Empty;
+    public string Total { get; set; } = string.Empty;
+    public double Intensity { get; set; }
+    public bool IsToday { get; set; }
 }

@@ -15,10 +15,11 @@ public sealed class AlertService : IDisposable
     private readonly ISettingsService _settings;
     private bool _disposed;
     private bool _wasConnected = true;
-    private DateTime _lastAlertTime = DateTime.MinValue;
+    private readonly Dictionary<string, DateTime> _lastAlertByType = new(StringComparer.OrdinalIgnoreCase);
     private long _todayBytesDown;
     private long _todayBytesUp;
     private DateTime _todayDate = DateTime.Today;
+    private bool _seeded;
 
     /// Fires when an alert condition is detected: (alertType, message)
     public event Action<string, string>? AlertTriggered;
@@ -30,13 +31,24 @@ public sealed class AlertService : IDisposable
         _monitor.StatsUpdated += OnStatsUpdated;
     }
 
+    /// <summary>
+    /// Seeds today's usage from persisted totals so the data-cap alert
+    /// includes traffic recorded before this process started.
+    /// </summary>
+    public void SeedTodayUsage(long bytesDown, long bytesUp)
+    {
+        _todayBytesDown = Math.Max(0, bytesDown);
+        _todayBytesUp = Math.Max(0, bytesUp);
+        _todayDate = DateTime.Today;
+        _seeded = true;
+    }
+
     private void OnStatsUpdated(object? sender, NetworkStats stats)
     {
         if (_disposed) return;
 
         var s = _settings.Settings;
 
-        // Reset daily counters at midnight
         if (DateTime.Today != _todayDate)
         {
             _todayDate = DateTime.Today;
@@ -44,46 +56,49 @@ public sealed class AlertService : IDisposable
             _todayBytesUp = 0;
         }
 
-        // Accumulate daily usage
-        _todayBytesDown += stats.DownloadBytesPerSecond;
-        _todayBytesUp += stats.UploadBytesPerSecond;
+        _todayBytesDown += Math.Max(0, stats.DownloadBytesDelta);
+        _todayBytesUp += Math.Max(0, stats.UploadBytesDelta);
 
-        // Check disconnect
-        bool isConnected = stats.DownloadBytesPerSecond > 0 || stats.UploadBytesPerSecond > 0;
+        bool isConnected = stats.IsConnected;
         if (s.AlertOnDisconnect && _wasConnected && !isConnected)
         {
-            FireAlert("Disconnect", "⚠ Network connection lost!");
+            FireAlert("Disconnect", "Network connection lost.");
         }
         _wasConnected = isConnected;
 
-        // Check speed drop
         if (s.AlertOnSpeedDrop && isConnected)
         {
             double currentMbps = stats.DownloadBytesPerSecond * 8.0 / 1_000_000.0;
-            if (currentMbps > 0 && currentMbps < s.SpeedDropThresholdMbps)
+            // Ignore idle links. A drop is only meaningful while traffic is flowing.
+            if (currentMbps > 0.05 && currentMbps < s.SpeedDropThresholdMbps)
             {
-                FireAlert("SpeedDrop", $"⚡ Speed dropped to {currentMbps:F1} Mbps (threshold: {s.SpeedDropThresholdMbps} Mbps)");
+                FireAlert("SpeedDrop", $"Speed dropped to {currentMbps:F1} Mbps (threshold: {s.SpeedDropThresholdMbps} Mbps)");
             }
         }
 
-        // Check data cap
         if (s.AlertOnDataCap)
         {
             double totalGB = (_todayBytesDown + _todayBytesUp) / (1024.0 * 1024.0 * 1024.0);
             if (totalGB >= s.DailyDataCapGB)
             {
-                FireAlert("DataCap", $"📊 Daily data cap reached: {totalGB:F2} GB / {s.DailyDataCapGB:F1} GB");
+                FireAlert("DataCap", $"Daily data cap reached: {totalGB:F2} GB / {s.DailyDataCapGB:F1} GB");
             }
         }
     }
 
     private void FireAlert(string type, string message)
     {
-        // Rate-limit alerts: minimum 30 seconds between same type
-        if ((DateTime.Now - _lastAlertTime).TotalSeconds < 30) return;
-        _lastAlertTime = DateTime.Now;
+        if (_lastAlertByType.TryGetValue(type, out var last) &&
+            (DateTime.Now - last).TotalSeconds < 30)
+        {
+            return;
+        }
+
+        _lastAlertByType[type] = DateTime.Now;
         AlertTriggered?.Invoke(type, message);
     }
+
+    public bool IsSeeded => _seeded;
 
     public void Dispose()
     {

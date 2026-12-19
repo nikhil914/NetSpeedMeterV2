@@ -41,6 +41,12 @@ public partial class OverlayViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private double _backgroundOpacity = 0.92;
 
+    [ObservableProperty]
+    private string _hardwareText = string.Empty;
+
+    [ObservableProperty]
+    private bool _showHardwareMetrics;
+
     public OverlayViewModel(INetworkMonitorService monitor, ISettingsService settings)
     {
         _monitor = monitor;
@@ -48,6 +54,8 @@ public partial class OverlayViewModel : ObservableObject, IDisposable
 
         IsAlwaysOnTop = settings.Settings.AlwaysOnTop;
         BackgroundOpacity = settings.Settings.BackgroundOpacity;
+        ShowHardwareMetrics = settings.Settings.ShowHardwareMetrics;
+        _settings.SettingsSaved += OnSettingsSaved;
 
         _monitor.StatsUpdated += OnStatsUpdated;
 
@@ -75,6 +83,20 @@ public partial class OverlayViewModel : ObservableObject, IDisposable
         UploadSpeed = NetworkStats.FormatSpeed(stats.UploadBytesPerSecond, useBits);
     }
 
+    public void UpdateHardware(float cpuPercent, float ramPercent)
+    {
+        HardwareText = ShowHardwareMetrics
+            ? $"CPU {cpuPercent:F0}%   RAM {ramPercent:F0}%"
+            : string.Empty;
+    }
+
+    private void OnSettingsSaved(object? sender, EventArgs e)
+    {
+        ShowHardwareMetrics = _settings.Settings.ShowHardwareMetrics;
+        if (!ShowHardwareMetrics)
+            HardwareText = string.Empty;
+    }
+
     partial void OnIsAlwaysOnTopChanged(bool value)
     {
         _settings.Settings.AlwaysOnTop = value;
@@ -93,5 +115,6 @@ public partial class OverlayViewModel : ObservableObject, IDisposable
         if (_disposed) return;
         _disposed = true;
         _monitor.StatsUpdated -= OnStatsUpdated;
+        _settings.SettingsSaved -= OnSettingsSaved;
     }
 }

@@ -34,6 +34,12 @@
 - **Click-through mode** — optional mode to pass mouse clicks through the overlay
 - **Glow effects** — text glow animations for download (green) and upload (blue) indicators
 - **Gradient background** — dark navy-to-deep-blue gradient with drop shadow
+- **Optional CPU / RAM** — show hardware usage beside the live speeds
+
+### 📌 Taskbar Window
+- Compact always-on-top readout that sits on the Windows taskbar
+- Optional placement on secondary monitors
+- Right-click to open the dashboard or hide the taskbar window
 
 ### 🖥️ Full Dashboard
 A multi-page dashboard with sidebar navigation:
@@ -41,8 +47,8 @@ A multi-page dashboard with sidebar navigation:
 | Page | Description |
 |------|-------------|
 | **📊 Overview** | Real-time speed cards (Download, Upload, Session ↓, Session ↑) + live speed chart |
-| **📈 Usage History** | 30-day bar chart of daily download/upload data usage |
-| **🌐 Network Info** | Detailed view of all network adapters with IP, gateway, MAC, link speed |
+| **📈 Usage History** | Hour/week/month charts, monthly calendar, top applications, sessions, and alerts |
+| **🌐 Network Info** | Adapter details, DNS, byte counters, public IP lookup, copy, and refresh |
 | **⚡ Speed Test** | One-click internet speed test with download, upload, and latency results |
 | **⚙ Settings** | Full configuration panel for all app behaviors and alerts |
 
@@ -95,6 +101,10 @@ A multi-page dashboard with sidebar navigation:
 | Alert on Data Cap | Notify when daily usage exceeds limit | ❌ Off |
 | Daily Data Cap | Maximum daily data usage | 10 GB |
 | Dark Mode | Dark theme enabled | ✅ On |
+| Show Taskbar Window | Compact taskbar speed readout | ❌ Off |
+| Secondary Monitor Taskbar | Repeat the taskbar window on other displays | ❌ Off |
+| Show CPU and RAM | Hardware metrics on overlay and taskbar | ❌ Off |
+| Auto-adapt Theme | Follow Windows light/dark mode | ❌ Off |
 
 ### 🎨 System Tray Integration
 - **Custom tray icon** — uses the app's branded PNG icon (with fallback to generated icon)
@@ -119,7 +129,7 @@ NetMonitorPro.sln
 │   ├── NetMonitorPro.Data        # Data persistence (SQLite Entities, Repositories)
 │   ├── NetMonitorPro.Native      # Windows-specific APIs (Taskbar detection via P/Invoke)
 │   └── logo/                     # App & tray icon assets
-└── tests/                        # Unit tests (coming soon)
+└── tests/                        # xUnit tests for formatting, adapters, and alerts
 ```
 
 ### Key Design Patterns
@@ -167,6 +177,9 @@ dotnet build
 
 # Run the application
 dotnet run --project src/NetMonitorPro.App
+
+# Run unit tests
+dotnet test
 ```
 
 ### Quick Build Scripts (Double-Click)

@@ -1,8 +1,11 @@
 ﻿using System;
+using System.IO;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using Microsoft.Win32;
 using Microsoft.Extensions.DependencyInjection;
 using NetMonitorPro.App.ViewModels;
 using NetMonitorPro.App.Views;
@@ -11,6 +14,7 @@ using NetMonitorPro.Core.Models;
 using NetMonitorPro.Core.Services;
 using NetMonitorPro.App.Services;
 using NetMonitorPro.Data.Repositories;
+using NetMonitorPro.Native.WindowsAPI;
 using H.NotifyIcon;
 
 namespace NetMonitorPro.App;
@@ -25,9 +29,13 @@ public partial class App : Application
     private OverlayWindow? _overlayWindow;
     private DashboardWindow? _dashboardWindow;
     private System.Windows.Controls.MenuItem? _showHideMenuItem;
+    private System.Windows.Controls.MenuItem? _taskbarMenuItem;
+    private System.Windows.Controls.MenuItem? _adapterMenuItem;
+    private readonly List<TaskbarWindow> _taskbarWindows = new();
 
     // Usage history tracking
     private DispatcherTimer? _usageFlushTimer;
+    private DispatcherTimer? _hardwareTimer;
     private long _accumulatedDown;
     private long _accumulatedUp;
     private long _peakDown;
@@ -45,6 +53,12 @@ public partial class App : Application
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+
+        DispatcherUnhandledException += OnDispatcherUnhandledException;
+        AppDomain.CurrentDomain.UnhandledException += OnAppDomainUnhandledException;
+        TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
+        SystemEvents.PowerModeChanged += OnPowerModeChanged;
+        SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
 
         // Build DI container
         var services = new ServiceCollection();
@@ -66,7 +80,7 @@ public partial class App : Application
 
         // Apply saved theme
         var themeService = _serviceProvider.GetRequiredService<ThemeService>();
-        themeService.ApplyTheme(settingsService.Settings.SelectedTheme);
+        ApplyConfiguredTheme();
 
         // Start network monitoring
         var monitor = _serviceProvider.GetRequiredService<INetworkMonitorService>();
@@ -85,7 +99,15 @@ public partial class App : Application
         catch { /* Session start failed — non-critical */ }
 
         // Start alert service (eagerly to begin monitoring)
-        _serviceProvider.GetRequiredService<AlertService>();
+        var alerts = _serviceProvider.GetRequiredService<AlertService>();
+        try
+        {
+            var today = DateTime.Today.ToString("yyyy-MM-dd");
+            var (dayDown, dayUp, _, _) = await db.GetDaySummaryAsync(today);
+            alerts.SeedTodayUsage(dayDown, dayUp);
+        }
+        catch { /* Seed is best-effort */ }
+        alerts.AlertTriggered += OnAlertTriggered;
 
         // Take initial process snapshot (so first delta will be meaningful)
         try
@@ -95,13 +117,20 @@ public partial class App : Application
         }
         catch { /* Process tracking init failed — non-critical */ }
 
-        // Show overlay window
+        // Show overlay window unless the user asked to start minimized
         _overlayWindow = _serviceProvider.GetRequiredService<OverlayWindow>();
         SetWindowIcon(_overlayWindow);
-        _overlayWindow.Show();
+        if (!settingsService.Settings.StartMinimized)
+            _overlayWindow.Show();
 
         // Setup system tray icon
         SetupTrayIcon();
+        if (settingsService.Settings.StartMinimized && _showHideMenuItem != null)
+            _showHideMenuItem.IsChecked = false;
+
+        settingsService.SettingsSaved += (_, _) => Dispatcher.Invoke(ApplyLiveSettings);
+        monitor.AdaptersChanged += (_, _) => Dispatcher.Invoke(RebuildAdapterMenus);
+        ApplyLiveSettings();
 
         // Start usage flush timer (every 30 seconds for better granularity)
         _usageFlushTimer = new DispatcherTimer
@@ -110,24 +139,25 @@ public partial class App : Application
         };
         _usageFlushTimer.Tick += OnUsageFlushTick;
         _usageFlushTimer.Start();
+
+        _hardwareTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        _hardwareTimer.Tick += OnHardwareTick;
+        _hardwareTimer.Start();
+        OnHardwareTick(null, EventArgs.Empty);
     }
 
     private void OnStatsUpdatedForUsage(object? sender, NetworkStats stats)
     {
         lock (_usageLock)
         {
-            // FIX: Multiply speed by the actual interval duration to get real bytes
-            var settings = _serviceProvider?.GetService<ISettingsService>();
-            var intervalSec = (settings?.Settings.UpdateIntervalMs ?? 1000) / 1000.0;
-
-            _accumulatedDown += (long)(stats.DownloadBytesPerSecond * intervalSec);
-            _accumulatedUp += (long)(stats.UploadBytesPerSecond * intervalSec);
+            _accumulatedDown += Math.Max(0, stats.DownloadBytesDelta);
+            _accumulatedUp += Math.Max(0, stats.UploadBytesDelta);
             _peakDown = Math.Max(_peakDown, stats.DownloadBytesPerSecond);
             _peakUp = Math.Max(_peakUp, stats.UploadBytesPerSecond);
 
             // Track session totals
-            _sessionTotalDown += (long)(stats.DownloadBytesPerSecond * intervalSec);
-            _sessionTotalUp += (long)(stats.UploadBytesPerSecond * intervalSec);
+            _sessionTotalDown += Math.Max(0, stats.DownloadBytesDelta);
+            _sessionTotalUp += Math.Max(0, stats.UploadBytesDelta);
             _sessionTickCount++;
         }
     }
@@ -204,11 +234,13 @@ public partial class App : Application
         services.AddSingleton<SpeedTestService>();
         services.AddSingleton<AlertService>();
         services.AddSingleton<ProcessNetworkTracker>();
+        services.AddSingleton<HardwareMonitorService>();
         services.AddSingleton<ThemeService>();
 
         // ViewModels (transient — one per window)
         services.AddTransient<OverlayViewModel>();
         services.AddTransient<DashboardViewModel>();
+        services.AddSingleton<TaskbarViewModel>();
 
         // Views
         services.AddTransient<OverlayWindow>();
@@ -271,6 +303,19 @@ public partial class App : Application
         _showHideMenuItem.Click += (_, _) => ToggleOverlayVisibility();
         menu.Items.Add(_showHideMenuItem);
 
+        _taskbarMenuItem = new System.Windows.Controls.MenuItem
+        {
+            Header = "📌  Show Taskbar Window",
+            IsCheckable = true,
+            IsChecked = _serviceProvider?.GetService<ISettingsService>()?.Settings.ShowTaskbarWindow ?? false
+        };
+        _taskbarMenuItem.Click += (_, _) => SetTaskbarWindowVisible(_taskbarMenuItem.IsChecked);
+        menu.Items.Add(_taskbarMenuItem);
+
+        _adapterMenuItem = new System.Windows.Controls.MenuItem { Header = "📡  Select Connection" };
+        menu.Items.Add(_adapterMenuItem);
+        RebuildAdapterMenus();
+
         var dashboard = new System.Windows.Controls.MenuItem { Header = "📊  Open Dashboard" };
         dashboard.Click += (_, _) => OpenDashboard();
         menu.Items.Add(dashboard);
@@ -282,6 +327,167 @@ public partial class App : Application
         menu.Items.Add(quit);
 
         return menu;
+    }
+
+    public void ApplySelectedAdapter()
+    {
+        _serviceProvider?.GetService<INetworkMonitorService>()?.ApplySettings();
+        RebuildAdapterMenus();
+    }
+
+    public void RefreshConnections()
+    {
+        _serviceProvider?.GetService<INetworkMonitorService>()?.RefreshAdapters();
+        RebuildAdapterMenus();
+    }
+
+    public void SetTaskbarWindowVisible(bool visible)
+    {
+        var settings = _serviceProvider?.GetService<ISettingsService>();
+        if (settings == null) return;
+
+        settings.Settings.ShowTaskbarWindow = visible;
+        settings.Save();
+        if (_taskbarMenuItem != null)
+            _taskbarMenuItem.IsChecked = visible;
+        RefreshTaskbarWindows();
+    }
+
+    private void ApplyLiveSettings()
+    {
+        var settings = _serviceProvider?.GetService<ISettingsService>();
+        if (settings == null) return;
+
+        if (_taskbarMenuItem != null)
+            _taskbarMenuItem.IsChecked = settings.Settings.ShowTaskbarWindow;
+
+        ApplyConfiguredTheme();
+        RefreshTaskbarWindows();
+        RebuildAdapterMenus();
+    }
+
+    private void ApplyConfiguredTheme()
+    {
+        var settings = _serviceProvider?.GetService<ISettingsService>();
+        var themeService = _serviceProvider?.GetService<ThemeService>();
+        if (settings == null || themeService == null) return;
+
+        if (settings.Settings.AutoAdaptTheme)
+        {
+            themeService.ApplyTheme(IsWindowsLightTheme() ? "Light" : "Dark");
+            return;
+        }
+
+        themeService.ApplyTheme(settings.Settings.SelectedTheme);
+    }
+
+    private static bool IsWindowsLightTheme()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+            var value = key?.GetValue("AppsUseLightTheme");
+            return value is int i && i > 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private void OnHardwareTick(object? sender, EventArgs e)
+    {
+        var settings = _serviceProvider?.GetService<ISettingsService>();
+        if (settings?.Settings.ShowHardwareMetrics != true) return;
+
+        try
+        {
+            var hardware = _serviceProvider?.GetService<HardwareMonitorService>();
+            if (hardware == null) return;
+            var (cpu, ram) = hardware.Sample();
+            _serviceProvider?.GetService<TaskbarViewModel>()?.UpdateHardware(cpu, ram);
+
+            if (_overlayWindow?.DataContext is OverlayViewModel overlayVm)
+                overlayVm.UpdateHardware(cpu, ram);
+        }
+        catch { /* Hardware sampling is optional */ }
+    }
+
+    private void OnUserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
+    {
+        if (e.Category != UserPreferenceCategory.General) return;
+        Dispatcher.Invoke(ApplyConfiguredTheme);
+    }
+
+    private void RefreshTaskbarWindows()
+    {
+        foreach (var window in _taskbarWindows)
+        {
+            window.Close();
+        }
+        _taskbarWindows.Clear();
+
+        var settings = _serviceProvider?.GetService<ISettingsService>();
+        var vm = _serviceProvider?.GetService<TaskbarViewModel>();
+        if (settings == null || vm == null || !settings.Settings.ShowTaskbarWindow)
+            return;
+
+        foreach (var monitor in MonitorHelper.GetMonitors())
+        {
+            if (!monitor.IsPrimary && !settings.Settings.ShowTaskbarOnSecondary)
+                continue;
+
+            var window = new TaskbarWindow(vm, monitor);
+            _taskbarWindows.Add(window);
+            window.Show();
+        }
+    }
+
+    private void RebuildAdapterMenus()
+    {
+        if (_adapterMenuItem == null) return;
+
+        _adapterMenuItem.Items.Clear();
+        var settings = _serviceProvider?.GetService<ISettingsService>();
+        var monitor = _serviceProvider?.GetService<INetworkMonitorService>();
+        if (settings == null || monitor == null) return;
+
+        var auto = new System.Windows.Controls.MenuItem
+        {
+            Header = "Auto select",
+            IsCheckable = true,
+            IsChecked = string.IsNullOrEmpty(settings.Settings.SelectedAdapterName)
+        };
+        auto.Click += (_, _) =>
+        {
+            settings.Settings.SelectedAdapterName = null;
+            settings.Save();
+            ApplySelectedAdapter();
+        };
+        _adapterMenuItem.Items.Add(auto);
+
+        var refresh = new System.Windows.Controls.MenuItem { Header = "Refresh connection list" };
+        refresh.Click += (_, _) => RefreshConnections();
+        _adapterMenuItem.Items.Add(refresh);
+        _adapterMenuItem.Items.Add(new System.Windows.Controls.Separator());
+
+        foreach (var adapter in monitor.GetAdapters())
+        {
+            var item = new System.Windows.Controls.MenuItem
+            {
+                Header = $"{adapter.Name} ({adapter.Status})",
+                IsCheckable = true,
+                IsChecked = adapter.Name == settings.Settings.SelectedAdapterName
+            };
+            var name = adapter.Name;
+            item.Click += (_, _) =>
+            {
+                settings.Settings.SelectedAdapterName = name;
+                settings.Save();
+                ApplySelectedAdapter();
+            };
+            _adapterMenuItem.Items.Add(item);
+        }
     }
 
     public void OpenDashboard()
@@ -364,8 +570,15 @@ public partial class App : Application
         var tracker = _serviceProvider?.GetService<ProcessNetworkTracker>();
         tracker?.Dispose();
 
+        _serviceProvider?.GetService<HardwareMonitorService>()?.Dispose();
+        _serviceProvider?.GetService<TaskbarViewModel>()?.Dispose();
+
         var dbDispose = _serviceProvider?.GetService<DatabaseService>();
         dbDispose?.Dispose();
+
+        foreach (var window in _taskbarWindows)
+            window.Close();
+        _taskbarWindows.Clear();
 
         _trayIcon?.Dispose();
         _serviceProvider?.Dispose();
@@ -375,10 +588,98 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+        SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
+        _hardwareTimer?.Stop();
         _usageFlushTimer?.Stop();
         _trayIcon?.Dispose();
         _serviceProvider?.Dispose();
         base.OnExit(e);
+    }
+
+    private void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
+    {
+        if (e.Mode != PowerModes.Resume) return;
+
+        try
+        {
+            _serviceProvider?.GetService<INetworkMonitorService>()?.ResetCounters();
+        }
+        catch { /* Resume reseed is best-effort */ }
+    }
+
+    private async void OnAlertTriggered(string type, string message)
+    {
+        try
+        {
+            var db = _serviceProvider?.GetService<DatabaseService>();
+            if (db != null)
+            {
+                var severity = type == "Disconnect" ? "CRITICAL" : "WARNING";
+                await db.LogEventAsync(type.ToUpperInvariant(), message, severity);
+            }
+        }
+        catch { /* Event log is best-effort */ }
+
+        try
+        {
+            _trayIcon?.ShowNotification("NetMonitor Pro", message);
+        }
+        catch
+        {
+            // Tray balloon failed — the event is still stored
+        }
+    }
+
+    private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
+    {
+        LogCrash("UI Thread", e.Exception);
+        e.Handled = true;
+        MessageBox.Show(
+            $"An unexpected error occurred:\n\n{e.Exception.Message}\n\nDetails have been logged to crash.log.",
+            "NetMonitor Pro — Error",
+            MessageBoxButton.OK,
+            MessageBoxImage.Warning);
+    }
+
+    private void OnAppDomainUnhandledException(object sender, UnhandledExceptionEventArgs e)
+    {
+        if (e.ExceptionObject is Exception ex)
+            LogCrash("Background Thread", ex);
+        else
+            WriteCrashLog($"[{DateTime.Now:O}] NON-CLR EXCEPTION on Background Thread: {e.ExceptionObject}");
+    }
+
+    private void OnUnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e)
+    {
+        LogCrash("Async Task", e.Exception?.InnerException ?? e.Exception!);
+        e.SetObserved();
+    }
+
+    private static void LogCrash(string source, Exception ex)
+    {
+        var msg = $"[{DateTime.Now:O}] UNHANDLED on {source}:\n" +
+                  $"  Type: {ex.GetType().FullName}\n" +
+                  $"  Message: {ex.Message}\n" +
+                  $"  Stack:\n{ex.StackTrace}\n" +
+                  (ex.InnerException != null
+                      ? $"  Inner: {ex.InnerException.GetType().FullName}: {ex.InnerException.Message}\n"
+                      : "") +
+                  new string('-', 60) + "\n";
+        WriteCrashLog(msg);
+    }
+
+    private static void WriteCrashLog(string text)
+    {
+        try
+        {
+            var dir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "NetMonitorPro");
+            Directory.CreateDirectory(dir);
+            File.AppendAllText(Path.Combine(dir, "crash.log"), text);
+        }
+        catch { /* Last resort — can't even log */ }
     }
 }
 
