@@ -115,7 +115,7 @@ public sealed class NetworkMonitorService : INetworkMonitorService
                 {
                     Name = ni.Name,
                     Description = ni.Description,
-                    Type = ni.NetworkInterfaceType.ToString(),
+                    Type = FormatAdapterType(ni),
                     Status = ni.OperationalStatus.ToString(),
                     MacAddress = mac,
                     IPv4Address = ipv4?.Address.ToString() ?? "N/A",
@@ -304,6 +304,14 @@ public sealed class NetworkMonitorService : INetworkMonitorService
                          && ni.GetIPProperties().GatewayAddresses.Count > 0)
             .OrderByDescending(ni => ni.Speed)
             .FirstOrDefault();
+    }
+
+    private static string FormatAdapterType(NetworkInterface ni)
+    {
+        var typeName = ni.NetworkInterfaceType.ToString();
+        if (int.TryParse(typeName, out _))
+            return string.IsNullOrWhiteSpace(ni.Description) ? "Unknown" : ni.Description;
+        return typeName;
     }
 
     private static string FormatMac(byte[] bytes)

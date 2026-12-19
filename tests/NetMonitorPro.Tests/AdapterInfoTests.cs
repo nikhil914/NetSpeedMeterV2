@@ -20,6 +20,13 @@ public class AdapterInfoTests
     }
 
     [Fact]
+    public void FormattedSpeed_UnknownWhenNonPositive()
+    {
+        var adapter = new AdapterInfo { SpeedBps = -1 };
+        Assert.Equal("Unknown", adapter.FormattedSpeed);
+    }
+
+    [Fact]
     public void FormattedBytes_UsesHumanUnits()
     {
         var adapter = new AdapterInfo { BytesReceived = 2048, BytesSent = 512 };

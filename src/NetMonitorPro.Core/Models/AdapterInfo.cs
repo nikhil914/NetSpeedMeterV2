@@ -21,6 +21,7 @@ public class AdapterInfo
 
     public string FormattedSpeed => SpeedBps switch
     {
+        <= 0 => "Unknown",
         >= 1_000_000_000 => $"{SpeedBps / 1_000_000_000.0:F0} Gbps",
         >= 1_000_000 => $"{SpeedBps / 1_000_000.0:F0} Mbps",
         >= 1_000 => $"{SpeedBps / 1_000.0:F0} Kbps",

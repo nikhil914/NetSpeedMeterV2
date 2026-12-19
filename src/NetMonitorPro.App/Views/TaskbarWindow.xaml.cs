@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Media;
 using NetMonitorPro.App.ViewModels;
 using NetMonitorPro.Native.WindowsAPI;
 
@@ -31,23 +32,37 @@ public partial class TaskbarWindow : Window
         var height = ActualHeight > 0 ? ActualHeight : 24;
         const double pad = 6;
 
+        // MonitorHelper reports physical pixels; WPF Left/Top are DIPs.
+        var dpi = VisualTreeHelper.GetDpi(this);
+        double ToDipX(double px) => px / dpi.DpiScaleX;
+        double ToDipY(double px) => px / dpi.DpiScaleY;
+
+        var monitorLeft = ToDipX(Monitor.Left);
+        var monitorTop = ToDipY(Monitor.Top);
+        var monitorWidth = ToDipX(Monitor.Width);
+        var monitorHeight = ToDipY(Monitor.Height);
+        var workLeft = ToDipX(Monitor.WorkLeft);
+        var workTop = ToDipY(Monitor.WorkTop);
+        var workWidth = ToDipX(Monitor.WorkWidth);
+        var workHeight = ToDipY(Monitor.WorkHeight);
+
         switch (Monitor.TaskbarEdge)
         {
             case TaskbarHelper.TaskbarPosition.Top:
-                Left = Monitor.WorkLeft + Monitor.WorkWidth - width - 180;
-                Top = Monitor.Top + pad;
+                Left = workLeft + workWidth - width - 180;
+                Top = monitorTop + pad;
                 break;
             case TaskbarHelper.TaskbarPosition.Left:
-                Left = Monitor.Left + pad;
-                Top = Monitor.WorkTop + Monitor.WorkHeight - height - pad;
+                Left = monitorLeft + pad;
+                Top = workTop + workHeight - height - pad;
                 break;
             case TaskbarHelper.TaskbarPosition.Right:
-                Left = Monitor.Left + Monitor.Width - width - pad;
-                Top = Monitor.WorkTop + Monitor.WorkHeight - height - pad;
+                Left = monitorLeft + monitorWidth - width - pad;
+                Top = workTop + workHeight - height - pad;
                 break;
             default:
-                Left = Monitor.WorkLeft + Monitor.WorkWidth - width - 180;
-                Top = Monitor.Top + Monitor.Height - height - pad;
+                Left = workLeft + workWidth - width - 180;
+                Top = monitorTop + monitorHeight - height - pad;
                 break;
         }
     }

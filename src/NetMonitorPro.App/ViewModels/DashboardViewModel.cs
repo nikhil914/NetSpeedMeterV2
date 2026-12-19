@@ -530,27 +530,33 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
             TodayPeakDown = NetworkStats.FormatSpeed(peakD);
             TodayPeakUp = NetworkStats.FormatSpeed(peakU);
 
-            // Weekly totals
-            var weekData = await _database.GetWeeklyUsageAsync(DateTime.Today);
-            var weekDown = weekData.Sum(d => d.BytesDownloaded);
-            var weekUp = weekData.Sum(d => d.BytesUploaded);
-            WeeklyDownloaded = FormatBytes(weekDown);
-            WeeklyUploaded = FormatBytes(weekUp);
-
-            // Monthly totals
-            var (monthDown, monthUp, _, _) = await _database.GetMonthSummaryAsync(DateTime.Now.Year, DateTime.Now.Month);
-            MonthlyDownloaded = FormatBytes(monthDown);
-            MonthlyUploaded = FormatBytes(monthUp);
-
-            // Average daily usage this month
-            var daysInMonth = DateTime.Now.Day;
-            if (daysInMonth > 0 && (monthDown + monthUp) > 0)
+            try
             {
-                var avgDay = (monthDown + monthUp) / daysInMonth;
-                AvgDailyUsage = FormatBytes(avgDay);
+                var weekData = await _database.GetWeeklyUsageAsync(DateTime.Today);
+                WeeklyDownloaded = FormatBytes(weekData.Sum(d => d.BytesDownloaded));
+                WeeklyUploaded = FormatBytes(weekData.Sum(d => d.BytesUploaded));
             }
-            else
+            catch
             {
+                WeeklyDownloaded = "—";
+                WeeklyUploaded = "—";
+            }
+
+            try
+            {
+                var (monthDown, monthUp, _, _) = await _database.GetMonthSummaryAsync(DateTime.Now.Year, DateTime.Now.Month);
+                MonthlyDownloaded = FormatBytes(monthDown);
+                MonthlyUploaded = FormatBytes(monthUp);
+
+                var daysInMonth = DateTime.Now.Day;
+                AvgDailyUsage = daysInMonth > 0 && (monthDown + monthUp) > 0
+                    ? FormatBytes((monthDown + monthUp) / daysInMonth)
+                    : "—";
+            }
+            catch
+            {
+                MonthlyDownloaded = "—";
+                MonthlyUploaded = "—";
                 AvgDailyUsage = "—";
             }
         }
