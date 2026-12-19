@@ -1,5 +1,8 @@
 ﻿using System;
+using System.Diagnostics;
 using System.IO;
+using System.Reflection;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Media;
@@ -50,9 +53,22 @@ public partial class App : Application
 
     public static ServiceProvider? Services { get; private set; }
 
+    public const string SingleInstanceMutexName = "NetMonitorPro.SingleInstance";
+    public const string ShowInstanceEventName = "NetMonitorPro.ShowInstance";
+
+    private Mutex? _singleInstanceMutex;
+    private EventWaitHandle? _showInstanceEvent;
+    private CancellationTokenSource? _showInstanceCts;
+
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+
+        if (!TryClaimSingleInstance())
+        {
+            Shutdown();
+            return;
+        }
 
         DispatcherUnhandledException += OnDispatcherUnhandledException;
         AppDomain.CurrentDomain.UnhandledException += OnAppDomainUnhandledException;
@@ -131,6 +147,8 @@ public partial class App : Application
         settingsService.SettingsSaved += (_, _) => Dispatcher.Invoke(ApplyLiveSettings);
         monitor.AdaptersChanged += (_, _) => Dispatcher.Invoke(RebuildAdapterMenus);
         ApplyLiveSettings();
+        StartShowInstanceListener();
+        _ = CheckForUpdatesAsync(silentIfCurrent: true);
 
         // Start usage flush timer (every 30 seconds for better granularity)
         _usageFlushTimer = new DispatcherTimer
@@ -235,6 +253,7 @@ public partial class App : Application
         services.AddSingleton<AlertService>();
         services.AddSingleton<ProcessNetworkTracker>();
         services.AddSingleton<HardwareMonitorService>();
+        services.AddSingleton<UpdateService>();
         services.AddSingleton<ThemeService>();
 
         // ViewModels (transient — one per window)
@@ -320,10 +339,14 @@ public partial class App : Application
         dashboard.Click += (_, _) => OpenDashboard();
         menu.Items.Add(dashboard);
 
+        var updates = new System.Windows.Controls.MenuItem { Header = "⬆  Check for Updates" };
+        updates.Click += async (_, _) => await CheckForUpdatesAsync(silentIfCurrent: false);
+        menu.Items.Add(updates);
+
         menu.Items.Add(new System.Windows.Controls.Separator());
 
         var quit = new System.Windows.Controls.MenuItem { Header = "❌  Quit" };
-        quit.Click += (_, _) => ShutdownApp();
+        quit.Click += (_, _) => _ = ShutdownApp();
         menu.Items.Add(quit);
 
         return menu;
@@ -538,7 +561,7 @@ public partial class App : Application
             _showHideMenuItem.IsChecked = _overlayWindow.IsVisible;
     }
 
-    private async void ShutdownApp()
+    private async Task ShutdownApp()
     {
         // Stop usage timer
         _usageFlushTimer?.Stop();
@@ -586,8 +609,111 @@ public partial class App : Application
         Shutdown();
     }
 
+    private bool TryClaimSingleInstance()
+    {
+        _singleInstanceMutex = new Mutex(true, SingleInstanceMutexName, out bool createdNew);
+        if (createdNew)
+            return true;
+
+        try
+        {
+            using var showEvent = EventWaitHandle.OpenExisting(ShowInstanceEventName);
+            showEvent.Set();
+        }
+        catch
+        {
+            // Existing instance may still be starting.
+        }
+
+        return false;
+    }
+
+    private void StartShowInstanceListener()
+    {
+        _showInstanceEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowInstanceEventName);
+        _showInstanceCts = new CancellationTokenSource();
+        var token = _showInstanceCts.Token;
+
+        _ = Task.Run(() =>
+        {
+            while (!token.IsCancellationRequested)
+            {
+                if (_showInstanceEvent.WaitOne(500))
+                    Dispatcher.Invoke(BringExistingInstanceForward);
+            }
+        }, token);
+    }
+
+    private void BringExistingInstanceForward()
+    {
+        if (_overlayWindow != null)
+        {
+            _overlayWindow.Show();
+            _overlayWindow.Activate();
+        }
+
+        OpenDashboard();
+    }
+
+    public async Task CheckForUpdatesAsync(bool silentIfCurrent)
+    {
+        var updates = _serviceProvider?.GetService<UpdateService>();
+        if (updates == null) return;
+
+        try
+        {
+            var current = Assembly.GetExecutingAssembly().GetName().Version ?? new Version(1, 3, 1);
+            var result = await updates.CheckAsync(current);
+            if (!result.IsUpdateAvailable)
+            {
+                if (!silentIfCurrent)
+                {
+                    MessageBox.Show(
+                        $"You are running the latest version ({current.ToString(3)}).",
+                        "NetMonitor Pro Update",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Information);
+                }
+                return;
+            }
+
+            var answer = MessageBox.Show(
+                $"NetMonitor Pro {result.LatestVersion.ToString(3)} is available.\n\nInstall it now? The installer will replace this version and keep your settings.",
+                "NetMonitor Pro Update",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question);
+
+            if (answer != MessageBoxResult.Yes)
+                return;
+
+            var installerPath = await updates.DownloadInstallerAsync(result);
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = installerPath,
+                Arguments = "/SILENT /CLOSEAPPLICATIONS /NORESTART",
+                UseShellExecute = true
+            });
+            await ShutdownApp();
+        }
+        catch (Exception ex)
+        {
+            if (!silentIfCurrent)
+            {
+                MessageBox.Show(
+                    $"Could not check for updates:\n{ex.Message}",
+                    "NetMonitor Pro Update",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+            }
+        }
+    }
+
     protected override void OnExit(ExitEventArgs e)
     {
+        _showInstanceCts?.Cancel();
+        _showInstanceEvent?.Dispose();
+        try { _singleInstanceMutex?.ReleaseMutex(); } catch { /* not owned */ }
+        _singleInstanceMutex?.Dispose();
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
         _hardwareTimer?.Stop();

@@ -189,6 +189,8 @@ dotnet test
 | **`build.bat`** | Publishes a self-contained single-file EXE to `dist/` and opens the folder |
 | **`build_installer.bat`** | Publishes EXE + builds Inno Setup installer to `installer/NetMonitorPro_Setup.exe` |
 
+Install with `NetMonitorPro_Setup.exe`. Running a newer installer replaces the existing copy, keeps settings in `%LOCALAPPDATA%\NetMonitorPro\`, and does not start a second instance. Uninstall from Windows Settings → Apps, or the Start Menu uninstall shortcut. The app can also check GitHub Releases and launch that same installer.
+
 ### Publish (Self-Contained)
 
 ```bash

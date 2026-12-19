@@ -202,6 +202,9 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private string _settingsStatus = "";
 
+    [ObservableProperty]
+    private string _updateStatus = "";
+
     // ── Speed test properties ──
     [ObservableProperty]
     private string _speedTestStatus = "Ready to test";
@@ -404,6 +407,17 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
             AvailableAdapters = names;
         }
         catch { AvailableAdapters = new ObservableCollection<string> { "Auto" }; }
+    }
+
+    [RelayCommand]
+    private async Task CheckForUpdatesAsync()
+    {
+        if (Application.Current is App app)
+        {
+            UpdateStatus = "Checking for updates…";
+            await app.CheckForUpdatesAsync(silentIfCurrent: false);
+            UpdateStatus = "";
+        }
     }
 
     [RelayCommand]
