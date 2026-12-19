@@ -35,6 +35,7 @@ public partial class App : Application
 
     // Usage history tracking
     private DispatcherTimer? _usageFlushTimer;
+    private DispatcherTimer? _hardwareTimer;
     private long _accumulatedDown;
     private long _accumulatedUp;
     private long _peakDown;
@@ -57,6 +58,7 @@ public partial class App : Application
         AppDomain.CurrentDomain.UnhandledException += OnAppDomainUnhandledException;
         TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
+        SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
 
         // Build DI container
         var services = new ServiceCollection();
@@ -78,7 +80,7 @@ public partial class App : Application
 
         // Apply saved theme
         var themeService = _serviceProvider.GetRequiredService<ThemeService>();
-        themeService.ApplyTheme(settingsService.Settings.SelectedTheme);
+        ApplyConfiguredTheme();
 
         // Start network monitoring
         var monitor = _serviceProvider.GetRequiredService<INetworkMonitorService>();
@@ -137,6 +139,11 @@ public partial class App : Application
         };
         _usageFlushTimer.Tick += OnUsageFlushTick;
         _usageFlushTimer.Start();
+
+        _hardwareTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        _hardwareTimer.Tick += OnHardwareTick;
+        _hardwareTimer.Start();
+        OnHardwareTick(null, EventArgs.Empty);
     }
 
     private void OnStatsUpdatedForUsage(object? sender, NetworkStats stats)
@@ -227,6 +234,7 @@ public partial class App : Application
         services.AddSingleton<SpeedTestService>();
         services.AddSingleton<AlertService>();
         services.AddSingleton<ProcessNetworkTracker>();
+        services.AddSingleton<HardwareMonitorService>();
         services.AddSingleton<ThemeService>();
 
         // ViewModels (transient — one per window)
@@ -353,8 +361,62 @@ public partial class App : Application
         if (_taskbarMenuItem != null)
             _taskbarMenuItem.IsChecked = settings.Settings.ShowTaskbarWindow;
 
+        ApplyConfiguredTheme();
         RefreshTaskbarWindows();
         RebuildAdapterMenus();
+    }
+
+    private void ApplyConfiguredTheme()
+    {
+        var settings = _serviceProvider?.GetService<ISettingsService>();
+        var themeService = _serviceProvider?.GetService<ThemeService>();
+        if (settings == null || themeService == null) return;
+
+        if (settings.Settings.AutoAdaptTheme)
+        {
+            themeService.ApplyTheme(IsWindowsLightTheme() ? "Light" : "Dark");
+            return;
+        }
+
+        themeService.ApplyTheme(settings.Settings.SelectedTheme);
+    }
+
+    private static bool IsWindowsLightTheme()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+            var value = key?.GetValue("AppsUseLightTheme");
+            return value is int i && i > 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private void OnHardwareTick(object? sender, EventArgs e)
+    {
+        var settings = _serviceProvider?.GetService<ISettingsService>();
+        if (settings?.Settings.ShowHardwareMetrics != true) return;
+
+        try
+        {
+            var hardware = _serviceProvider?.GetService<HardwareMonitorService>();
+            if (hardware == null) return;
+            var (cpu, ram) = hardware.Sample();
+            _serviceProvider?.GetService<TaskbarViewModel>()?.UpdateHardware(cpu, ram);
+
+            if (_overlayWindow?.DataContext is OverlayViewModel overlayVm)
+                overlayVm.UpdateHardware(cpu, ram);
+        }
+        catch { /* Hardware sampling is optional */ }
+    }
+
+    private void OnUserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
+    {
+        if (e.Category != UserPreferenceCategory.General) return;
+        Dispatcher.Invoke(ApplyConfiguredTheme);
     }
 
     private void RefreshTaskbarWindows()
@@ -508,6 +570,9 @@ public partial class App : Application
         var tracker = _serviceProvider?.GetService<ProcessNetworkTracker>();
         tracker?.Dispose();
 
+        _serviceProvider?.GetService<HardwareMonitorService>()?.Dispose();
+        _serviceProvider?.GetService<TaskbarViewModel>()?.Dispose();
+
         var dbDispose = _serviceProvider?.GetService<DatabaseService>();
         dbDispose?.Dispose();
 
@@ -524,6 +589,8 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+        SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
+        _hardwareTimer?.Stop();
         _usageFlushTimer?.Stop();
         _trayIcon?.Dispose();
         _serviceProvider?.Dispose();
