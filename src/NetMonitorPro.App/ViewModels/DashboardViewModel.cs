@@ -1,4 +1,6 @@
 using System.Collections.ObjectModel;
+using System.Net.Http;
+using System.Windows;
 using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -53,6 +55,15 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     private ObservableCollection<AdapterInfo> _adapters = new();
+
+    [ObservableProperty]
+    private string _publicIpAddress = "—";
+
+    [ObservableProperty]
+    private ObservableCollection<CalendarDayItem> _calendarDays = new();
+
+    [ObservableProperty]
+    private string _calendarTitle = DateTime.Now.ToString("MMMM yyyy");
 
     // Real-time speed chart
     public ISeries[] SpeedSeries { get; }
@@ -365,7 +376,10 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
         CurrentPage = page;
 
         if (page == "Network")
+        {
             LoadAdapters();
+            _ = LoadPublicIpAsync();
+        }
         else if (page == "Settings")
             LoadAvailableAdapters();
         else if (page == "Usage")
@@ -488,6 +502,7 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
         await _database.InitializeAsync();
         await LoadSummaryCardsAsync();
         await LoadUsageChartAsync();
+        await LoadHistoryCalendarAsync();
         await LoadTopAppsAsync();
         await LoadRecentSessionsAsync();
         await LoadRecentEventsAsync();
@@ -896,11 +911,91 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
     {
         try
         {
+            _monitor.RefreshAdapters();
             Adapters = new ObservableCollection<AdapterInfo>(_monitor.GetAdapters());
         }
         catch
         {
             Adapters = new ObservableCollection<AdapterInfo>();
+        }
+    }
+
+    [RelayCommand]
+    private async Task LoadPublicIpAsync()
+    {
+        try
+        {
+            PublicIpAddress = "Looking up…";
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
+            var ip = (await http.GetStringAsync("https://api.ipify.org")).Trim();
+            PublicIpAddress = string.IsNullOrWhiteSpace(ip) ? "Unavailable" : ip;
+        }
+        catch
+        {
+            PublicIpAddress = "Unavailable";
+        }
+    }
+
+    [RelayCommand]
+    private void CopyAdapterDetails(AdapterInfo? adapter)
+    {
+        if (adapter == null) return;
+
+        var text =
+            $"{adapter.Name}\n" +
+            $"Status: {adapter.Status}\n" +
+            $"Type: {adapter.Type}\n" +
+            $"IPv4: {adapter.IPv4Address}\n" +
+            $"Subnet: {adapter.IPv4SubnetMask}\n" +
+            $"IPv6: {adapter.IPv6Address}\n" +
+            $"Gateway: {adapter.DefaultGateway}\n" +
+            $"DNS: {string.Join(", ", adapter.DnsServers)}\n" +
+            $"MAC: {adapter.MacAddress}\n" +
+            $"Link Speed: {adapter.FormattedSpeed}\n" +
+            $"Received: {FormatBytes(adapter.BytesReceived)}\n" +
+            $"Sent: {FormatBytes(adapter.BytesSent)}";
+
+        try { Clipboard.SetText(text); }
+        catch { /* Clipboard can be locked by another process */ }
+    }
+
+    private async Task LoadHistoryCalendarAsync()
+    {
+        try
+        {
+            var now = DateTime.Now;
+            CalendarTitle = now.ToString("MMMM yyyy");
+            var from = new DateTime(now.Year, now.Month, 1);
+            var to = from.AddMonths(1).AddDays(-1);
+            var rows = await _database.GetDailyUsageAsync(from, to);
+            var byDate = rows
+                .GroupBy(r => r.Date)
+                .ToDictionary(g => g.Key, g => g.Sum(x => x.BytesDownloaded + x.BytesUploaded));
+
+            long max = byDate.Count > 0 ? byDate.Values.Max() : 0;
+            var days = new ObservableCollection<CalendarDayItem>();
+            int startOffset = ((int)from.DayOfWeek + 6) % 7; // Monday-first
+            for (int i = 0; i < startOffset; i++)
+                days.Add(new CalendarDayItem { DayLabel = "", Total = "", Intensity = 0 });
+
+            for (int day = 1; day <= to.Day; day++)
+            {
+                var date = new DateTime(now.Year, now.Month, day).ToString("yyyy-MM-dd");
+                byDate.TryGetValue(date, out var total);
+                days.Add(new CalendarDayItem
+                {
+                    DayLabel = day.ToString(),
+                    Total = total > 0 ? FormatBytes(total) : "—",
+                    Intensity = max > 0 ? (double)total / max : 0,
+                    IsToday = day == now.Day
+                });
+            }
+
+            CalendarDays = days;
+        }
+        catch
+        {
+            CalendarDays = new ObservableCollection<CalendarDayItem>();
         }
     }
 
@@ -1046,4 +1141,12 @@ public class SpeedTestDisplayItem
     public string Upload { get; set; } = "—";
     public string Latency { get; set; } = "—";
     public string Server { get; set; } = "—";
+}
+
+public class CalendarDayItem
+{
+    public string DayLabel { get; set; } = string.Empty;
+    public string Total { get; set; } = string.Empty;
+    public double Intensity { get; set; }
+    public bool IsToday { get; set; }
 }

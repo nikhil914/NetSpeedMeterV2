@@ -323,6 +323,53 @@
                         </Border>
                     </UniformGrid>
 
+                    <!-- ── ROW 2b: Month calendar ── -->
+                    <Border Style="{StaticResource Card}">
+                        <StackPanel>
+                            <TextBlock Text="{Binding CalendarTitle, StringFormat=📅  {0}}" Style="{StaticResource SectionHeader}"/>
+                            <UniformGrid Columns="7" Margin="0,0,0,8">
+                                <TextBlock Text="Mon" Foreground="{DynamicResource TextMuted}" FontSize="10" HorizontalAlignment="Center"/>
+                                <TextBlock Text="Tue" Foreground="{DynamicResource TextMuted}" FontSize="10" HorizontalAlignment="Center"/>
+                                <TextBlock Text="Wed" Foreground="{DynamicResource TextMuted}" FontSize="10" HorizontalAlignment="Center"/>
+                                <TextBlock Text="Thu" Foreground="{DynamicResource TextMuted}" FontSize="10" HorizontalAlignment="Center"/>
+                                <TextBlock Text="Fri" Foreground="{DynamicResource TextMuted}" FontSize="10" HorizontalAlignment="Center"/>
+                                <TextBlock Text="Sat" Foreground="{DynamicResource TextMuted}" FontSize="10" HorizontalAlignment="Center"/>
+                                <TextBlock Text="Sun" Foreground="{DynamicResource TextMuted}" FontSize="10" HorizontalAlignment="Center"/>
+                            </UniformGrid>
+                            <ItemsControl ItemsSource="{Binding CalendarDays}">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <UniformGrid Columns="7"/>
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Margin="2" CornerRadius="4" Padding="4" MinHeight="48"
+                                                Background="{DynamicResource MiniCardBg}">
+                                            <Border.Style>
+                                                <Style TargetType="Border">
+                                                    <Setter Property="BorderBrush" Value="Transparent"/>
+                                                    <Setter Property="BorderThickness" Value="1"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsToday}" Value="True">
+                                                            <Setter Property="BorderBrush" Value="{DynamicResource AccentGreen}"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
+                                            <StackPanel>
+                                                <TextBlock Text="{Binding DayLabel}" FontSize="11" FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource TextPrimary}"/>
+                                                <TextBlock Text="{Binding Total}" FontSize="9"
+                                                           Foreground="{DynamicResource TextSecondary}" TextTrimming="CharacterEllipsis"/>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+
                     <!-- ── ROW 3: Time Range Selector + Chart ── -->
                     <Border Style="{StaticResource Card}">
                         <StackPanel>
@@ -564,6 +611,21 @@
 
                 <!-- ────── NETWORK INFO PAGE ────── -->
                 <StackPanel Visibility="{Binding CurrentPage, Converter={StaticResource PageVisConverter}, ConverterParameter=Network}">
+                    <Border Style="{StaticResource Card}">
+                        <DockPanel>
+                            <StackPanel>
+                                <TextBlock Text="Public IP" Style="{StaticResource StatLabel}"/>
+                                <TextBlock Text="{Binding PublicIpAddress}" FontSize="18" FontWeight="Bold"
+                                           Foreground="{DynamicResource AccentGreen}"/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" DockPanel.Dock="Right">
+                                <Button Content="Refresh" Command="{Binding LoadAdaptersCommand}"
+                                        Style="{StaticResource ActionButton}" Padding="12,6" Margin="0,0,8,0"/>
+                                <Button Content="Lookup Public IP" Command="{Binding LoadPublicIpCommand}"
+                                        Style="{StaticResource ActionButton}" Padding="12,6"/>
+                            </StackPanel>
+                        </DockPanel>
+                    </Border>
                     <ItemsControl ItemsSource="{Binding Adapters}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
@@ -607,7 +669,23 @@
                                                 <TextBlock Text="Subnet: " Foreground="{DynamicResource TextSecondary}" FontSize="12"/>
                                                 <TextBlock Text="{Binding IPv4SubnetMask}" Foreground="{DynamicResource TextPrimary}" FontSize="12"/>
                                             </StackPanel>
+                                            <StackPanel Orientation="Horizontal" Margin="0,4">
+                                                <TextBlock Text="DNS: " Foreground="{DynamicResource TextSecondary}" FontSize="12"/>
+                                                <TextBlock Text="{Binding FormattedDns}" Foreground="{DynamicResource TextPrimary}" FontSize="12"
+                                                           TextTrimming="CharacterEllipsis" MaxWidth="300"/>
+                                            </StackPanel>
+                                            <StackPanel Orientation="Horizontal" Margin="0,4">
+                                                <TextBlock Text="Received: " Foreground="{DynamicResource TextSecondary}" FontSize="12"/>
+                                                <TextBlock Text="{Binding FormattedBytesReceived}" Foreground="{DynamicResource TextPrimary}" FontSize="12"/>
+                                            </StackPanel>
+                                            <StackPanel Orientation="Horizontal" Margin="0,4">
+                                                <TextBlock Text="Sent: " Foreground="{DynamicResource TextSecondary}" FontSize="12"/>
+                                                <TextBlock Text="{Binding FormattedBytesSent}" Foreground="{DynamicResource TextPrimary}" FontSize="12"/>
+                                            </StackPanel>
                                         </UniformGrid>
+                                        <Button Content="Copy details" Margin="0,8,0,0" HorizontalAlignment="Left"
+                                                Command="{Binding DataContext.CopyAdapterDetailsCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                CommandParameter="{Binding}" Style="{StaticResource ActionButton}" Padding="12,6"/>
                                     </StackPanel>
                                 </Border>
                             </DataTemplate>
